@@ -30,8 +30,21 @@ jobs:
       - name: Build debug APK
         working-directory: android
         run: |
-          set -o pipefail
-          ./gradlew assembleDebug --no-daemon --console=plain 2>&1 | tail -160
+          set +e
+          ./gradlew assembleDebug --no-daemon --console=plain > /tmp/phone-control-gradle.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -E -i '(^e:|error|exception|failed|failure|what went wrong|execution failed|could not|unable to)' /tmp/phone-control-gradle.log | tail -60 > /tmp/phone-control-errors.log
+            if [ ! -s /tmp/phone-control-errors.log ]; then
+              tail -60 /tmp/phone-control-gradle.log > /tmp/phone-control-errors.log
+            fi
+            while IFS= read -r line; do
+              echo "::error::${line}"
+            done < /tmp/phone-control-errors.log
+            exit "$status"
+          fi
+          tail -40 /tmp/phone-control-gradle.log
+          exit 0
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
