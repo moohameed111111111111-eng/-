@@ -1,6 +1,9 @@
 name: Android APK
 
 on:
+  push:
+    branches:
+      - arena/1ab2cdb3-repo
   workflow_dispatch:
 
 jobs:
