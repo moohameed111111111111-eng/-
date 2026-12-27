@@ -5,7 +5,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityService
+import android.accessibilityservice.AccessibilityService
 import org.json.JSONObject
 
 data class CommandResult(val ok: Boolean, val message: String)
