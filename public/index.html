@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101827" />
+    <title>تحكّم | Phone Control</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">PHONE CONTROL BRIDGE</p>
+          <h1>تحكّم في هاتفك</h1>
+          <p class="subtitle">اقتران آمن بأوامر محدودة، بعد موافقتك ومنح صلاحية إمكانية الوصول.</p>
+        </div>
+        <span id="connectionBadge" class="badge offline"><span class="dot"></span><span id="connectionText">غير متصل</span></span>
+      </header>
+
+      <section class="notice" aria-label="تنبيه أمني">
+        <strong>نموذج أولي، وليس تحكمًا كاملًا غير محدود.</strong>
+        <span>لا يقرأ التطبيق رسائلك أو كلمات مرورك، ولا ينفذ أوامر عشوائية. استخدم شبكة موثوقة أو اتصالًا مشفرًا WSS عند النشر.</span>
+      </section>
+
+      <div class="grid">
+        <section class="card" id="pairCard">
+          <div class="card-heading">
+            <div>
+              <p class="step">الخطوة 1</p>
+              <h2>اقتران الهاتف</h2>
+            </div>
+            <span class="icon" aria-hidden="true">⌁</span>
+          </div>
+          <p class="muted">افتح تطبيق أندرويد، فعّل إمكانية الوصول، ثم أدخل الرمز الظاهر فيه.</p>
+          <label for="pairingCode">رمز الاقتران</label>
+          <div class="row">
+            <input id="pairingCode" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="000000" />
+            <button id="pairButton" class="primary" type="button">اقتران</button>
+          </div>
+          <p id="pairHint" class="hint">الرمز صالح لمدة 5 دقائق ويُستخدم مرة واحدة.</p>
+        </section>
+
+        <section class="card" id="phoneCard">
+          <div class="card-heading">
+            <div>
+              <p class="step">الخطوة 2</p>
+              <h2>حالة الهاتف</h2>
+            </div>
+            <span id="phoneStatus" class="status-pill">لم يقترن</span>
+          </div>
+          <dl class="details">
+            <div><dt>الجهاز</dt><dd id="phoneId">—</dd></div>
+            <div><dt>الصلاحية</dt><dd>إمكانية الوصول</dd></div>
+            <div><dt>النطاق</dt><dd>أوامر مسموح بها فقط</dd></div>
+          </dl>
+          <button id="revokeButton" class="danger hidden" type="button">إلغاء الاقتران</button>
+        </section>
+      </div>
+
+      <section class="card commands-card">
+        <div class="card-heading">
+          <div>
+            <p class="step">الخطوة 3</p>
+            <h2>أوامر التحكم</h2>
+          </div>
+          <span class="muted small">اضغط على زر لتنفيذ الأمر</span>
+        </div>
+        <div class="command-grid">
+          <button class="command" data-command="home" type="button"><span>⌂</span>الرئيسية</button>
+          <button class="command" data-command="back" type="button"><span>↶</span>رجوع</button>
+          <button class="command" data-command="recents" type="button"><span>▤</span>التطبيقات الأخيرة</button>
+          <button class="command" data-command="notifications" type="button"><span>♢</span>التنبيهات</button>
+          <button class="command" data-command="quick_settings" type="button"><span>⚙</span>الإعدادات السريعة</button>
+          <button class="command" data-command="volume_down" type="button"><span>−</span>خفض الصوت</button>
+          <button class="command" data-command="volume_up" type="button"><span>+</span>رفع الصوت</button>
+        </div>
+
+        <div class="advanced">
+          <h3>الضغط والإدخال</h3>
+          <div class="advanced-row">
+            <input id="clickText" type="text" maxlength="200" placeholder="نص العنصر أو وصفه" aria-label="نص العنصر" />
+            <button id="clickButton" class="secondary" type="button">ضغط بالنص</button>
+          </div>
+          <div class="advanced-row coordinates">
+            <input id="clickX" inputmode="decimal" type="number" min="0" placeholder="X" aria-label="إحداثي X" />
+            <input id="clickY" inputmode="decimal" type="number" min="0" placeholder="Y" aria-label="إحداثي Y" />
+            <button id="clickAtButton" class="secondary" type="button">ضغط بالإحداثيات</button>
+          </div>
+          <div class="advanced-row">
+            <input id="typeText" type="text" maxlength="500" placeholder="نص للصياغة في الحقل النشط" aria-label="النص المطلوب كتابته" />
+            <button id="typeButton" class="secondary" type="button">كتابة</button>
+          </div>
+          <p class="hint">لا يمكن كتابة النص في حقول كلمات المرور.</p>
+        </div>
+      </section>
+
+      <section class="card log-card">
+        <div class="card-heading"><h2>سجل الأوامر</h2><button id="clearLog" class="text-button" type="button">مسح</button></div>
+        <div id="log" class="log" role="log" aria-live="polite"><p class="muted">ستظهر نتائج الأوامر هنا.</p></div>
+      </section>
+
+      <footer>Phone Control Bridge · نسخة تجريبية · لا تخزن محتوى الشاشة</footer>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

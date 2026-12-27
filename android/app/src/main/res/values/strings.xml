@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">تحكّم الهاتف</string>
+    <string name="accessibility_description">يسمح بتنفيذ أوامر التحكم التي فوّضها المستخدم فقط. لا يتم حفظ محتوى الشاشة أو إرساله.</string>
+    <string name="agent_title">وحدة التحكم على الهاتف</string>
+    <string name="agent_subtitle">افتح إعدادات إمكانية الوصول وفعّل «تحكّم الهاتف».</string>
+    <string name="server_url_label">عنوان خادم التحكم</string>
+    <string name="server_url_hint">ws://IP-الجهاز:8787</string>
+    <string name="connect">اتصال</string>
+    <string name="enable_accessibility">تفعيل إمكانية الوصول</string>
+    <string name="revoke">إلغاء الاقتران</string>
+    <string name="not_connected">غير متصل بالخادم</string>
+    <string name="connected">متصل بالخادم</string>
+    <string name="no_pairing_code">لم يصدر رمز اقتران بعد</string>
+    <string name="pairing_code_format">رمز الاقتران: %1$s</string>
+    <string name="paired">تم اقتران الهاتف بلوحة التحكم</string>
+    <string name="disconnected">انقطع الاتصال بالخادم</string>
+    <string name="revoked">أُلغي الاقتران بنجاح</string>
+    <string name="revoke_failed">تعذّر إلغاء الاقتران؛ تحقق من الاتصال</string>
+    <string name="invalid_server_url">أدخل عنوان خادم يبدأ بـ ws:// أو wss://</string>
+</resources>
