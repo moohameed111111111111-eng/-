@@ -166,7 +166,6 @@ export class Chair {
         out.provider, out.model, out.modelReported ?? null, out.responseId ?? null, out.logId ?? null, out.tokensIn ?? null, out.tokensOut ?? null, out.latency ?? null, this.now()],
     );
   }
-}
 
   // Execute actions requested by the chair (generate images, search web, etc.)
   async #executeActions(taskId, actions, signal) {
