@@ -1,5 +1,7 @@
 // Vercel serverless handler for the AI Council backend
-import { APP_VERSION } from '../core/app.js';
+// Standalone implementation - no imports from core modules to avoid bundling issues
+
+const APP_VERSION = '2.0.0';
 
 export default async function handler(req) {
   const url = new URL(req.url, `https://${req.headers.get('host') || 'localhost'}`);
