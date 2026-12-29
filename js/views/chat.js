@@ -38,7 +38,7 @@ const mouse = () => matchMedia('(pointer: fine)').matches;
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
-function composer({ key, est, way, ai = null, fix = true, send, stop }) {
+function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {} }) {
   let how = way; let busy = false;
   let attachments = []; // attached files for work mode
   const alone = () => how === 'chat' && !!ai;
@@ -82,20 +82,23 @@ function composer({ key, est, way, ai = null, fix = true, send, stop }) {
     onclick: () => openImageDialog() 
   }, icon('image'));
 
-  // Voice meeting button - talk to all council members
-  let mediaRecorder = null;
-  let audioChunks = [];
-  let isRecording = false;
+  // Voice call button - like ChatGPT Voice Mode
+  let callActive = false;
+  let callStream = null;
+  let callAudioContext = null;
+  let callAnalyser = null;
+  let callMediaRecorder = null;
+  let callChunks = [];
+  let callListening = false;
+  let callSpeaking = false;
+  let callSilenceTimer = null;
   
   const voiceButton = h('button.attach-btn.voice-btn', { 
     type: 'button', 
-    'aria-label': t('ch.voice'), 
-    title: t('ch.voice'),
-    onmousedown: () => startVoiceRecording(),
-    onmouseup: () => stopVoiceRecording(),
-    ontouchstart: (e) => { e.preventDefault(); startVoiceRecording(); },
-    ontouchend: (e) => { e.preventDefault(); stopVoiceRecording(); },
-  }, icon('mic'));
+    'aria-label': t('ch.voice.start'), 
+    title: t('ch.voice.start'),
+    onclick: () => toggleVoiceCall(),
+  }, icon('phone'));
   
   const attachList = h('div.attach-list');
   const paintAttachments = () => {
@@ -184,54 +187,115 @@ function composer({ key, est, way, ai = null, fix = true, send, stop }) {
   }
 
 
-  // Voice meeting functions
-  let mediaRecorder = null;
-  let audioChunks = [];
-  let isRecording = false;
-  
-  async function startVoiceRecording() {
-    if (busy || isRecording) return;
-    
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorder = new MediaRecorder(stream);
-      audioChunks = [];
-      
-      mediaRecorder.ondataavailable = (e) => {
-        audioChunks.push(e.data);
-      };
-      
-      mediaRecorder.onstop = async () => {
-        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-        stream.getTracks().forEach(track => track.stop());
-        await processVoiceMeeting(audioBlob);
-      };
-      
-      mediaRecorder.start();
-      isRecording = true;
-      voiceButton.classList.add('recording');
-      voiceButton.title = t('ch.voice.recording');
-    } catch (err) {
-      fail(t('ch.voice.error'));
-      console.error('Voice recording failed:', err);
+  // Voice Call functions - like ChatGPT Voice Mode
+  async function toggleVoiceCall() {
+    if (callActive) {
+      endVoiceCall();
+    } else {
+      await startVoiceCall();
     }
   }
 
-  function stopVoiceRecording() {
-    if (!isRecording || !mediaRecorder) return;
-    
-    mediaRecorder.stop();
-    isRecording = false;
-    voiceButton.classList.remove('recording');
-    voiceButton.title = t('ch.voice');
-  }
-
-  async function processVoiceMeeting(audioBlob) {
-    busy = true;
-    sendButton.disabled = true;
-    voiceButton.disabled = true;
+  async function startVoiceCall() {
+    if (busy || callActive) return;
     
     try {
+      // Get microphone access
+      callStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      
+      // Setup audio analysis for voice detection
+      callAudioContext = new AudioContext();
+      callAnalyser = callAudioContext.createAnalyser();
+      const source = callAudioContext.createMediaStreamSource(callStream);
+      source.connect(callAnalyser);
+      callAnalyser.fftSize = 256;
+      
+      callActive = true;
+      voiceButton.classList.add('active');
+      voiceButton.classList.remove('listening', 'processing', 'speaking');
+      voiceButton.innerHTML = icon('phone-off');
+      voiceButton.title = t('ch.voice.end');
+      
+      // Start listening loop
+      startListeningLoop();
+      
+    } catch (err) {
+      fail(t('ch.voice.error'));
+      console.error('Voice call failed:', err);
+    }
+  }
+
+  function startListeningLoop() {
+    if (!callActive) return;
+    
+    callListening = true;
+    voiceButton.classList.add('listening');
+    voiceButton.classList.remove('processing', 'speaking');
+    
+    // Start recording
+    callMediaRecorder = new MediaRecorder(callStream);
+    callChunks = [];
+    
+    callMediaRecorder.ondataavailable = (e) => {
+      callChunks.push(e.data);
+    };
+    
+    callMediaRecorder.onstop = async () => {
+      if (!callActive) return;
+      
+      const audioBlob = new Blob(callChunks, { type: 'audio/webm' });
+      callListening = false;
+      
+      // Process the audio
+      voiceButton.classList.remove('listening');
+      voiceButton.classList.add('processing');
+      
+      await processVoiceInput(audioBlob);
+    };
+    
+    callMediaRecorder.start();
+    
+    // Monitor audio levels for silence detection
+    monitorAudioLevels();
+  }
+
+  function monitorAudioLevels() {
+    if (!callActive || !callListening) return;
+    
+    const dataArray = new Uint8Array(callAnalyser.frequencyBinCount);
+    let silenceStart = null;
+    const silenceThreshold = 15; // Adjust based on testing
+    const silenceDuration = 1500; // 1.5 seconds of silence
+    
+    const check = () => {
+      if (!callActive || !callListening) return;
+      
+      callAnalyser.getByteFrequencyData(dataArray);
+      const average = dataArray.reduce((a, b) => a + b) / dataArray.length;
+      
+      if (average < silenceThreshold) {
+        if (!silenceStart) {
+          silenceStart = Date.now();
+        } else if (Date.now() - silenceStart > silenceDuration) {
+          // Silence detected - stop recording
+          callMediaRecorder.stop();
+          return;
+        }
+      } else {
+        silenceStart = null;
+      }
+      
+      requestAnimationFrame(check);
+    };
+    
+    check();
+  }
+
+  async function processVoiceInput(audioBlob) {
+    if (!callActive) return;
+    
+    try {
+      // Convert audio to base64
       const reader = new FileReader();
       const audioBase64 = await new Promise((resolve, reject) => {
         reader.onloadend = () => resolve(reader.result);
@@ -239,39 +303,76 @@ function composer({ key, est, way, ai = null, fix = true, send, stop }) {
         reader.readAsDataURL(audioBlob);
       });
       
-      const result = await post('/voice/meeting', {
+      // Send to backend
+      const result = await post('/voice/call', {
         audio: audioBase64,
         taskId: key === 'new' ? null : key,
       });
       
-      if (result.ok) {
-        for (const response of result.responses) {
-          if (response.audio) {
-            await playAudio(response.audio);
-          }
-        }
-        
-        if (result.chatId) {
-          await refreshSide();
+      if (!result.ok || !result.responses || result.responses.length === 0) {
+        // No response, go back to listening
+        startListeningLoop();
+        return;
+      }
+      
+      // Play all responses
+      voiceButton.classList.remove('processing');
+      voiceButton.classList.add('speaking');
+      
+      for (const response of result.responses) {
+        if (response.audio && callActive) {
+          await playVoiceAudio(response.audio);
         }
       }
+      
+      // Update UI if needed
+      if (result.chatId && key === 'new') {
+        await refreshSide();
+      }
+      
+      // Go back to listening
+      if (callActive) {
+        startListeningLoop();
+      }
+      
     } catch (err) {
-      fail(errText(err.code || 'VOICE_FAILED'));
-      console.error('Voice meeting failed:', err);
-    } finally {
-      busy = false;
-      sendButton.disabled = false;
-      voiceButton.disabled = false;
+      console.error('Voice input processing failed:', err);
+      if (callActive) {
+        startListeningLoop();
+      }
     }
   }
 
-  async function playAudio(audioBase64) {
+  async function playVoiceAudio(audioBase64) {
     return new Promise((resolve, reject) => {
       const audio = new Audio(audioBase64);
       audio.onended = resolve;
       audio.onerror = reject;
       audio.play().catch(reject);
     });
+  }
+
+  function endVoiceCall() {
+    callActive = false;
+    callListening = false;
+    
+    if (callMediaRecorder && callMediaRecorder.state !== 'inactive') {
+      callMediaRecorder.stop();
+    }
+    
+    if (callStream) {
+      callStream.getTracks().forEach(track => track.stop());
+      callStream = null;
+    }
+    
+    if (callAudioContext) {
+      callAudioContext.close();
+      callAudioContext = null;
+    }
+    
+    voiceButton.classList.remove('active', 'listening', 'processing', 'speaking');
+    voiceButton.innerHTML = icon('phone');
+    voiceButton.title = t('ch.voice.start');
   }
   function choose(k) { how = k; if (key === 'new') newWay = k; paint(); updateAttachVisibility(); box.focus(); }
   function paint() {
@@ -296,7 +397,7 @@ export async function start({ go, refreshSide, boot, query }) {
   newAi = picked;
   const none = !boot.providers.some((p) => p.kind === 'chat' && p.hasKey); // nothing connected on this device yet
   const dock = composer({
-    key: 'new', est, way: newWay, ai: newAi, fix: !none,
+    key: 'new', est, way: newWay, ai: newAi, fix: !none, refreshSide,
     send: async (message) => { const v = await post('/chats', message); refreshSide(); go(`#/c/${v.id}`); },
   });
   const seats = boot.members.filter((m) => m.enabled);
@@ -338,7 +439,7 @@ export default async function chat({ id, every, refreshSide, query }) {
   const say = async (message) => { follow = true; picked = null; take(await post(`/chats/${id}/say`, message)); refreshSide(); toEnd(); };
   const again = () => say({ text: '', how: v.kind === 'task' ? 'task' : 'chat' });
 
-  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); } });
+  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); } });
   const quick = h('button.btn', { type: 'button', onclick: act(() => say({ text: t('ch.now.text'), how: 'task' })) }, t('ch.now'));
 
   function planCard(m) {

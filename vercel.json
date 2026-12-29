@@ -45,7 +45,7 @@
         },
         {
           "key": "permissions-policy",
-          "value": "camera=(), microphone=(), geolocation=()"
+          "value": "camera=(), microphone=self, geolocation=()"
         },
         {
           "key": "x-robots-tag",

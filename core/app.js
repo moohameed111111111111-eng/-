@@ -534,8 +534,8 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       latency: result.latency,
     };
 
-  // Voice meeting endpoint - transcribe audio, hold debate, return audio responses
-  on('POST', '/voice/meeting', async ({ body }) => {
+  // Voice call endpoint - transcribe audio, hold debate, return audio responses
+  on('POST', '/voice/call', async ({ body }) => {
     const { audio, taskId } = body;
     if (!audio) throw new AppError(400, 'MISSING_AUDIO');
     
