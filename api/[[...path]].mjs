@@ -1,5 +1,7 @@
-// Vercel serverless handler for the AI Council backend
-// Standalone implementation - no imports from core modules to avoid bundling issues
+// Vercel serverless catch-all handler for all /api/* routes
+// Uses traditional (req, res) format for guaranteed compatibility
+
+export const config = { maxDuration: 30 };
 
 const APP_VERSION = '2.0.0';
 
@@ -30,14 +32,65 @@ const db = {
 
 let chatCounter = 0;
 
-export default async function handler(req) {
-  const url = new URL(req.url, `https://${req.headers.get('host') || 'localhost'}`);
-  const path = url.pathname;
-  const method = req.method;
+function parseBody(req) {
+  if (typeof req.body === 'string') {
+    try { return JSON.parse(req.body); } catch { return {}; }
+  }
+  if (req.body && typeof req.body === 'object' && typeof req.body.getReader === 'function') {
+    return null; // will handle async below
+  }
+  return {};
+}
+
+async function getBody(req) {
+  // Try Web API format first
+  if (req.body && typeof req.body.getReader === 'function') {
+    try {
+      const reader = req.body.getReader();
+      const chunks = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      const decoder = new TextDecoder();
+      const text = chunks.map(c => decoder.decode(c)).join('');
+      return JSON.parse(text);
+    } catch { return {}; }
+  }
+  // Try Node.js format (body already parsed as string or buffer)
+  if (typeof req.body === 'string') {
+    try { return JSON.parse(req.body); } catch { return {}; }
+  }
+  if (Buffer.isBuffer(req.body)) {
+    try { return JSON.parse(req.body.toString()); } catch { return {}; }
+  }
+  return {};
+}
+
+function getPath(req) {
+  // Web API format: req.url is full URL
+  if (req.url && req.url.startsWith('http')) {
+    return new URL(req.url).pathname;
+  }
+  // Node.js format: req.url is just the path
+  if (typeof req.url === 'string') {
+    return req.url.split('?')[0];
+  }
+  return '/api';
+}
+
+function getMethod(req) {
+  return (req.method || 'GET').toUpperCase();
+}
+
+async function handleRequest(req) {
+  const path = getPath(req);
+  const method = getMethod(req);
 
   // GET /api/bootstrap
   if (path === '/api/bootstrap' && method === 'GET') {
-    return jsonResponse({
+    return {
       version: APP_VERSION,
       platform: 'web',
       shared: { on: false },
@@ -46,54 +99,54 @@ export default async function handler(req) {
       settings: db.settings,
       members: db.members,
       providers: db.providers,
-    });
+    };
   }
 
   // GET /api/estimate
   if (path === '/api/estimate' && method === 'GET') {
-    return jsonResponse({ members: 4, connected: 4 });
+    return { members: 4, connected: 4 };
   }
 
   // GET /api/settings
   if (path === '/api/settings' && method === 'GET') {
-    return jsonResponse(db.settings);
+    return db.settings;
   }
 
   // PUT /api/settings
   if (path === '/api/settings' && method === 'PUT') {
-    const body = await req.json().catch(() => ({}));
+    const body = await getBody(req);
     db.settings = { ...db.settings, ...body };
-    return jsonResponse(db.settings);
+    return db.settings;
   }
 
   // GET /api/members
   if (path === '/api/members' && method === 'GET') {
-    return jsonResponse(db.members);
+    return db.members;
   }
 
   // PUT /api/members/:id
-  if (path.match(/^\/api\/members\/[\w-]+$/) && method === 'PUT') {
-    return jsonResponse({ ok: true });
+  if (/^\/api\/members\/[\w-]+$/.test(path) && method === 'PUT') {
+    return { ok: true };
   }
 
   // POST /api/members/auto-assign
   if (path === '/api/members/auto-assign' && method === 'POST') {
-    return jsonResponse({ ok: true });
+    return { ok: true };
   }
 
   // GET /api/providers
   if (path === '/api/providers' && method === 'GET') {
-    return jsonResponse(db.providers);
+    return db.providers;
   }
 
   // GET /api/chats
   if (path === '/api/chats' && method === 'GET') {
-    return jsonResponse(db.chats);
+    return db.chats;
   }
 
   // POST /api/chats
   if (path === '/api/chats' && method === 'POST') {
-    const body = await req.json().catch(() => ({}));
+    const body = await getBody(req);
     const chat = {
       id: `chat_${++chatCounter}`,
       title: body.title || 'محادثة جديدة',
@@ -102,109 +155,110 @@ export default async function handler(req) {
       items: [],
     };
     db.chats.push(chat);
-    return jsonResponse(chat);
+    return chat;
   }
 
-  // GET /api/chats/:id
-  if (path.match(/^\/api\/chats\/[\w-]+$/) && method === 'GET') {
+  // GET/PUT/DELETE /api/chats/:id
+  if (/^\/api\/chats\/[\w-]+$/.test(path)) {
     const id = path.split('/').pop();
-    const chat = db.chats.find((c) => c.id === id);
-    if (!chat) return jsonError(404, 'NOT_FOUND');
-    return jsonResponse(chat);
-  }
-
-  // PUT /api/chats/:id
-  if (path.match(/^\/api\/chats\/[\w-]+$/) && method === 'PUT') {
-    const id = path.split('/').pop();
-    const body = await req.json().catch(() => ({}));
-    const chat = db.chats.find((c) => c.id === id);
-    if (chat) {
-      Object.assign(chat, body, { updated_at: Date.now() });
-      return jsonResponse(chat);
+    if (method === 'GET') {
+      const chat = db.chats.find((c) => c.id === id);
+      if (!chat) return { _error: 404, code: 'NOT_FOUND' };
+      return chat;
     }
-    return jsonError(404, 'NOT_FOUND');
-  }
-
-  // DELETE /api/chats/:id
-  if (path.match(/^\/api\/chats\/[\w-]+$/) && method === 'DELETE') {
-    const id = path.split('/').pop();
-    db.chats = db.chats.filter((c) => c.id !== id);
-    return jsonResponse({ ok: true });
+    if (method === 'PUT') {
+      const body = await getBody(req);
+      const chat = db.chats.find((c) => c.id === id);
+      if (chat) {
+        Object.assign(chat, body, { updated_at: Date.now() });
+        return chat;
+      }
+      return { _error: 404, code: 'NOT_FOUND' };
+    }
+    if (method === 'DELETE') {
+      db.chats = db.chats.filter((c) => c.id !== id);
+      return { ok: true };
+    }
   }
 
   // GET /api/meetings
   if (path === '/api/meetings' && method === 'GET') {
-    return jsonResponse(db.meetings);
+    return db.meetings;
   }
 
   // GET /api/monitor
   if (path === '/api/monitor' && method === 'GET') {
-    return jsonResponse({ members: db.members, providers: db.providers });
+    return { members: db.members, providers: db.providers };
   }
 
   // GET /api/export
   if (path === '/api/export' && method === 'GET') {
-    return jsonResponse({ app: 'AI Council', version: APP_VERSION, data: db });
+    return { app: 'AI Council', version: APP_VERSION, data: db };
   }
 
   // POST /api/import
   if (path === '/api/import' && method === 'POST') {
-    return jsonResponse({ ok: true });
+    return { ok: true };
   }
 
   // POST /api/images/generate
   if (path === '/api/images/generate' && method === 'POST') {
-    return jsonResponse({ ok: true });
+    return { ok: true };
   }
 
   // POST /api/shared/sync
   if (path === '/api/shared/sync' && method === 'POST') {
-    return jsonResponse({ changed: false });
+    return { changed: false };
   }
 
   // POST /api/work/call/start
   if (path === '/api/work/call/start' && method === 'POST') {
-    return jsonResponse({ sessionId: 'call_1', members: db.members });
+    return { sessionId: 'call_1', members: db.members };
   }
 
   // POST /api/work/call/speak
   if (path === '/api/work/call/speak' && method === 'POST') {
-    return jsonResponse({ ok: true });
+    return { ok: true };
   }
 
   // POST /api/work/call/summary
   if (path === '/api/work/call/summary' && method === 'POST') {
-    return jsonResponse({ summary: '' });
+    return { summary: '' };
   }
 
   // POST /api/work/call/user-input
   if (path === '/api/work/call/user-input' && method === 'POST') {
-    return jsonResponse({ ok: true });
+    return { ok: true };
   }
 
   // POST /api/work/call/end
   if (path === '/api/work/call/end' && method === 'POST') {
-    return jsonResponse({ ok: true });
+    return { ok: true };
   }
 
-  // Default: 404
-  return jsonError(404, 'NOT_FOUND');
+  // Default: return minimal valid response
+  return { _error: 404, code: 'NOT_FOUND' };
 }
 
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
-  });
+// Support both Web API format and traditional format
+// Web API: default export returns Response
+export default async function handler(req) {
+  try {
+    const result = await handleRequest(req);
+    if (result && result._error) {
+      return new Response(JSON.stringify({ error: { code: result.code } }), {
+        status: result._error,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    });
+  } catch (e) {
+    return new Response(JSON.stringify({ error: { code: 'INTERNAL', message: e.message } }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
 }
-
-function jsonError(status, code) {
-  return new Response(JSON.stringify({ error: { code } }), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-export const config = {
-  maxDuration: 30,
-};
