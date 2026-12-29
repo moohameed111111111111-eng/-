@@ -9,19 +9,17 @@ const defaultMembers = [
 
 let members = [...defaultMembers];
 
-export default function handler(req, res) {
-  if (req.method === 'GET') {
-    res.status(200).json(members);
-  } else if (req.method === 'PUT') {
-    const { id, ...updates } = req.body || {};
-    const idx = members.findIndex(m => m.id === id);
-    if (idx !== -1) {
-      members[idx] = { ...members[idx], ...updates };
-      res.status(200).json(members[idx]);
-    } else {
-      res.status(404).json({ error: { code: 'NOT_FOUND' } });
-    }
+export function GET(req, res) {
+  res.status(200).json(members);
+}
+
+export function PUT(req, res) {
+  const { id, ...updates } = req.body || {};
+  const idx = members.findIndex(m => m.id === id);
+  if (idx !== -1) {
+    members[idx] = { ...members[idx], ...updates };
+    res.status(200).json(members[idx]);
   } else {
-    res.status(405).json({ error: { code: 'METHOD_NOT_ALLOWED' } });
+    res.status(404).json({ error: { code: 'NOT_FOUND' } });
   }
 }
