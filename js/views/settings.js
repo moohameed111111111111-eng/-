@@ -1,5 +1,5 @@
 import { act, confirmBox, field, h, icon, link, saveText, toast } from '../ui.js';
-import { get, post, put, setToken } from '../api.js';
+import { get, post, put } from '../api.js';
 import { t } from '../i18n.js';
 import { head } from './common.js';
 
@@ -38,9 +38,4 @@ export async function settings({ boot, applySettings, refreshSide }) {
   };
 }
 
-export function login(done) {
-  const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 12, dir: 'ltr', autofocus: true });
-  return h('main.login', h('form.panel', { onsubmit: act(async () => { const r = await post('/login', { code: code.value }); setToken(r.token); done(); }) },
-    h('h1', 'AI Council'), h('p.muted', t('lo.sub')), field(t('lo.title'), code), h('button.btn.primary', { type: 'submit' }, t('lo.go'))));
-}
 export const nf = () => ({ title: 'AI Council', el: [head(t('nf')), h('p', link('#/', t('chat.new')))] });

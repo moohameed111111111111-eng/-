@@ -8,7 +8,7 @@ import { decision, decisions } from './views/decisions.js';
 import members from './views/members.js';
 import providers from './views/providers.js';
 import monitor from './views/monitor.js';
-import { login, nf, settings } from './views/settings.js';
+import { nf, settings } from './views/settings.js';
 
 const ROUTES = [
   [/^\/?$/, home, 'home'], [/^\/c\/([\w-]+)$/, chat, 'chat'],
@@ -195,7 +195,6 @@ async function start() {
     await initTransport();
     boot = await get('/bootstrap');
   } catch (e) {
-    if (e.code === 'LOGIN_REQUIRED') { root.replaceChildren(login(start)); return; }
     console.error(e);
     root.replaceChildren(h('main.login', h('div.panel', h('h1', 'AI Council'), h('p', errText(e)), h('button.btn.primary', { onclick: start }, t('act.retry')))));
     return;
