@@ -199,9 +199,22 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   async function startVoiceCall() {
     if (busy || callActive) return;
     
+    // Check if browser supports microphone
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      fail('المتصفح لا يدعم الميكروفون');
+      console.error('Browser does not support getUserMedia');
+      return;
+    }
+    
     try {
       // Get microphone access
-      callStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      callStream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        } 
+      });
       
       // Setup audio analysis for voice detection
       callAudioContext = new AudioContext();
@@ -220,8 +233,19 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
       startListeningLoop();
       
     } catch (err) {
-      fail(t('ch.voice.error'));
       console.error('Voice call failed:', err);
+      
+      // Show specific error message based on error type
+      let errorMsg = t('ch.voice.error');
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        errorMsg = 'تم رفض إذن الميكروفون. يرجى السماح بالوصول من إعدادات المتصفح.';
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        errorMsg = 'لم يتم العثور على ميكروفون. يرجى توصيل ميكروفون والمحاولة مرة أخرى.';
+      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+        errorMsg = 'لا يمكن الوصول إلى الميكروفون. قد يكون مستخدماً من تطبيق آخر.';
+      }
+      
+      fail(errorMsg);
     }
   }
 
