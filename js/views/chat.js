@@ -199,15 +199,21 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   async function startVoiceCall() {
     if (busy || callActive) return;
     
+    console.log('Starting voice call...');
+    
     // Check if browser supports microphone
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      fail('المتصفح لا يدعم الميكروفون');
       console.error('Browser does not support getUserMedia');
+      console.log('navigator.mediaDevices:', navigator.mediaDevices);
+      fail('المتصفح لا يدعم الميكروفون');
       return;
     }
     
+    console.log('Browser supports getUserMedia, requesting permission...');
+    
     try {
       // Get microphone access
+      console.log('Calling getUserMedia...');
       callStream = await navigator.mediaDevices.getUserMedia({ 
         audio: {
           echoCancellation: true,
@@ -215,6 +221,7 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
           autoGainControl: true
         } 
       });
+      console.log('Microphone access granted!', callStream);
       
       // Setup audio analysis for voice detection
       callAudioContext = new AudioContext();
