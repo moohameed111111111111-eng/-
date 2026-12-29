@@ -4,7 +4,7 @@ import { migrate } from './schema.js';
 import { DEFAULT_MEMBERS } from './members.js';
 import { CallError, Gateway } from './gateway.js';
 import { Chair } from './chair.js';
-import { Engine, STAGES, WORK_STAGES } from './engine.js';
+import { Engine, STAGES, WORK_STAGES, stripThinking } from './engine.js';
 import { timeline, titled } from './talk.js';
 import { AppError, clean, modelName, parseJson, uid } from './util.js';
 
@@ -77,11 +77,13 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     const paidCount = db.get('SELECT COUNT(*) AS n FROM models WHERE provider_id = ? AND is_free = 0', [id]).n;
     const used = [...new Set([r.model, ...db.all('SELECT model FROM members WHERE provider_id = ?', [id]).map((x) => x.model)])].filter(Boolean);
     const scopes = p.quotaScope === 'provider' ? [''] : used;
+    // hasKey: true if key_cipher exists (stored locally) OR if provider has free generation (available via api/ai.mjs server proxy)
+    const hasKey = !!r.key_cipher || (platform === 'web' && !!p.freeGeneration);
     return {
       id, name: p.name, kind: p.kind || 'chat', enabled: !!r.enabled, freeGeneration: p.freeGeneration,
       billingAckRequired: p.billingAckRequired, noBillingAckAt: r.no_billing_ack_at,
       relayRequired: platform === 'web' && !!p.webRelay, relayAckAt: r.relay_ack_at,
-      shared: !!r.shared, hasKey: !!r.key_cipher, keyHint: r.key_hint, keySavedAt: r.key_saved_at, // the key itself never leaves the vault
+      shared: !!r.shared, hasKey, keyHint: r.key_hint, keySavedAt: r.key_saved_at, // the key itself never leaves the vault
       model: r.model, dailyCap: r.daily_cap,
       test: { status: r.test_status, code: r.test_code, message: r.test_message, at: r.tested_at },
       catalogueAt: r.catalogue_at, account: parseJson(r.account),
@@ -641,6 +643,237 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       throw new AppError(500, 'VOICE_MEETING_FAILED');
     }
   });
+
+  // ---- Work Call: Smart voice call system for Work mode ----
+  // Start a call session
+  on('POST', '/work/call/start', async ({ body }) => {
+    const { taskId, input, audio } = body;
+    if (!input && !audio) throw new AppError(400, 'MISSING_INPUT');
+
+    let userText = input || '';
+
+    if (audio && !userText) {
+      try {
+        const transcription = await gateway.transcribeAudio({
+          provider: 'cloudflare',
+          model: '@cf/deepgram/nova-3',
+          audio: Uint8Array.from(atob(audio.split(',')[1]), c => c.charCodeAt(0)),
+        });
+        userText = transcription.text;
+      } catch (err) {
+        console.error('Transcription failed:', err);
+        throw new AppError(500, 'TRANSCRIPTION_FAILED');
+      }
+    }
+
+    if (!userText || userText.trim().length < 2) throw new AppError(400, 'EMPTY_INPUT');
+
+    let chatId = taskId;
+    if (!chatId) {
+      const id = uid('tsk');
+      const title = userText.slice(0, 100);
+      const language = /[\u0600-\u06ff]/.test(userText) ? 'ar' : /[a-z]/i.test(userText) ? 'en' : getSetting('language');
+      db.run('INSERT INTO tasks (id, title, description, language, created_at, updated_at) VALUES (?,?,?,?,?,?)',
+        [id, title, userText, language, now(), now()]);
+      chatId = id;
+    }
+
+    const sessionId = uid('call');
+    db.run('INSERT INTO call_sessions (id, task_id, user_input, status, created_at, updated_at) VALUES (?,?,?,?,?,?)',
+      [sessionId, chatId, userText, 'active', now(), now()]);
+
+    const members = db.all('SELECT * FROM members WHERE enabled = 1 ORDER BY seat');
+    const chair = members.find((m) => m.is_chair);
+    const agents = members.filter((m) => !m.is_chair);
+
+    const speakerOrder = [];
+    let order = 0;
+
+    speakerOrder.push({ memberId: chair.id, order: order++, role: 'introduction' });
+    for (const agent of agents) {
+      speakerOrder.push({ memberId: agent.id, order: order++, role: 'contribution' });
+    }
+
+    for (const sp of speakerOrder) {
+      db.run('INSERT INTO call_speakers (session_id, member_id, speak_order, role, status) VALUES (?,?,?,?,?)',
+        [sessionId, sp.memberId, sp.order, sp.role, 'pending']);
+    }
+
+    db.run('UPDATE call_sessions SET language = ?, member_count = ?, updated_at = ? WHERE id = ?',
+      [getSetting('language'), members.length, now(), sessionId]);
+
+    return {
+      ok: true,
+      sessionId,
+      taskId: chatId,
+      userText,
+      speakers: speakerOrder,
+      members: members.map((m) => ({
+        id: m.id,
+        name: { ar: m.name_ar, en: m.name_en },
+        role: m.role_key,
+        avatar: m.avatar || m.role_key,
+        isChair: !!m.is_chair,
+      })),
+    };
+  });
+
+  // Get a specific speaker's response + audio
+  on('POST', '/work/call/speak', async ({ body }) => {
+    const { sessionId, memberId } = body;
+    if (!sessionId || !memberId) throw new AppError(400, 'MISSING_PARAMS');
+
+    const session = must(db.get('SELECT * FROM call_sessions WHERE id = ?', [sessionId]));
+    if (session.status !== 'active') throw new AppError(400, 'SESSION_INACTIVE');
+
+    const member = must(db.get('SELECT * FROM members WHERE id = ?', [memberId]));
+    const speaker = must(db.get('SELECT * FROM call_speakers WHERE session_id = ? AND member_id = ? AND status = ?', [sessionId, memberId, 'pending']));
+
+    const lang = session.language || getSetting('language') || 'ar';
+
+    const rolePrompt = speaker.role === 'introduction'
+      ? `أنت ${member.name_ar}، رئيسة المجلس. قدّمي موضوع النقاش بكلمات موجزة ورحّبي بالمستخدم. سؤال المستخدم: "${session.user_input}". لا تكتبي أكثر من 3 جمل.`
+      : member.role_key === 'critic'
+        ? `أنت ${member.name_ar}، الناقد. اختبر الافتراضات وابحث عن الثغرات في: "${session.user_input}". كن موجزاً (3-5 جمل).`
+        : member.role_key === 'researcher'
+          ? `أنت ${member.name_ar}، الباحثة. وسّعي الخيارات واقترحي حلولاً لـ: "${session.user_input}". كوني موجزة (3-5 جمل).`
+          : `أنت ${member.name_ar}، المهندس. حوّل الفكرة إلى خطوات عملية لـ: "${session.user_input}". كن موجزاً (3-5 جمل).`;
+
+    let responseText = '';
+    try {
+      const out = await gateway.generate({
+        provider: member.provider_id,
+        model: member.model,
+        user: rolePrompt,
+        maxTokens: 400,
+        json: false,
+        purpose: 'call:speak',
+        memberId: member.id,
+      });
+      responseText = stripThinking(out.text || '').trim();
+    } catch (err) {
+      console.error('Member response failed:', err);
+      responseText = 'عذراً، حدث خطأ في الاتصال.';
+    }
+
+    let audioData = null;
+    try {
+      const speech = await gateway.textToSpeech({
+        provider: 'cloudflare',
+        model: '@cf/deepgram/aura-2-en',
+        text: responseText,
+      });
+      audioData = `data:${speech.contentType};base64,${btoa(String.fromCharCode(...new Uint8Array(speech.audio)))}`;
+    } catch (err) {
+      console.error('TTS failed:', err);
+    }
+
+    db.run('UPDATE call_speakers SET status = ?, response_text = ?, audio_data = ?, updated_at = ? WHERE session_id = ? AND member_id = ? AND speak_order = ?',
+      ['completed', responseText, audioData, now(), sessionId, memberId, speaker.speak_order]);
+
+    return { ok: true, memberId, text: responseText, audio: audioData };
+  });
+
+  // Get chair's summary
+  on('POST', '/work/call/summary', async ({ body }) => {
+    const { sessionId } = body;
+    if (!sessionId) throw new AppError(400, 'MISSING_SESSION');
+
+    const session = must(db.get('SELECT * FROM call_sessions WHERE id = ?', [sessionId]));
+    const chair = must(db.get('SELECT * FROM members WHERE is_chair = 1 AND enabled = 1'));
+
+    const responses = db.all('SELECT cs.response_text, m.name_ar, m.role_key FROM call_speakers cs JOIN members m ON m.id = cs.member_id WHERE cs.session_id = ? AND cs.status = ? ORDER BY cs.speak_order',
+      [sessionId, 'completed']);
+
+    const summaryPrompt = responses.map((r) => `${r.name_ar}: ${r.response_text}`).join('\n');
+
+    let summaryText = '';
+    try {
+      const out = await gateway.generate({
+        provider: chair.provider_id,
+        model: chair.model,
+        user: `أنت ${chair.name_ar}، رئيسة المجلس. لخّصي النقاش التالي في 3-4 جمل:\n\n${summaryPrompt}\n\nسؤال المستخدم: "${session.user_input}"`,
+        maxTokens: 400,
+        json: false,
+        purpose: 'call:summary',
+        memberId: chair.id,
+      });
+      summaryText = stripThinking(out.text || '').trim();
+    } catch (err) {
+      summaryText = 'شكراً لمشاركتك. تم تسجيل جميع الآراء.';
+    }
+
+    let audioData = null;
+    try {
+      const speech = await gateway.textToSpeech({
+        provider: 'cloudflare',
+        model: '@cf/deepgram/aura-2-en',
+        text: summaryText,
+      });
+      audioData = `data:${speech.contentType};base64,${btoa(String.fromCharCode(...new Uint8Array(speech.audio)))}`;
+    } catch (err) {
+      console.error('Summary TTS failed:', err);
+    }
+
+    db.run('UPDATE call_sessions SET status = ?, summary = ?, ended_at = ? WHERE id = ?',
+      ['completed', summaryText, now(), sessionId]);
+
+    return { ok: true, text: summaryText, audio: audioData };
+  });
+
+  // Handle user input during call
+  on('POST', '/work/call/user-input', async ({ body }) => {
+    const { sessionId, text, audio } = body;
+    if (!sessionId) throw new AppError(400, 'MISSING_SESSION');
+
+    let userText = text || '';
+    if (audio && !userText) {
+      try {
+        const transcription = await gateway.transcribeAudio({
+          provider: 'cloudflare',
+          model: '@cf/deepgram/nova-3',
+          audio: Uint8Array.from(atob(audio.split(',')[1]), c => c.charCodeAt(0)),
+        });
+        userText = transcription.text;
+      } catch (err) {
+        throw new AppError(500, 'TRANSCRIPTION_FAILED');
+      }
+    }
+
+    if (!userText || userText.trim().length < 2) throw new AppError(400, 'EMPTY_INPUT');
+
+    const session = must(db.get('SELECT * FROM call_sessions WHERE id = ?', [sessionId]));
+    const members = db.all('SELECT * FROM members WHERE enabled = 1 ORDER BY seat');
+    const chair = members.find((m) => m.is_chair);
+    const agents = members.filter((m) => !m.is_chair);
+
+    const maxOrder = db.get('SELECT MAX(speak_order) as max_order FROM call_speakers WHERE session_id = ?', [sessionId])?.max_order || 0;
+
+    const newSpeakers = [];
+    let order = maxOrder + 1;
+
+    newSpeakers.push({ memberId: chair.id, order: order++ });
+    if (agents.length > 0) newSpeakers.push({ memberId: agents[0].id, order: order++ });
+    if (agents.length > 1) newSpeakers.push({ memberId: agents[1].id, order: order++ });
+
+    for (const sp of newSpeakers) {
+      db.run('INSERT INTO call_speakers (session_id, member_id, speak_order, role, status, context_input) VALUES (?,?,?,?,?,?)',
+        [sessionId, sp.memberId, sp.order, 'follow_up', 'pending', userText]);
+    }
+
+    // Reset session to active for new round
+    db.run('UPDATE call_sessions SET status = ?, user_input = ?, updated_at = ? WHERE id = ?',
+      ['active', session.user_input + '\n---\n' + userText, now(), sessionId]);
+
+    return { ok: true, text: userText, nextSpeakers: newSpeakers };
+  });
+
+  // End the call session
+  on('POST', '/work/call/end', async ({ body }) => {
+    const { sessionId } = body;
+    if (!sessionId) throw new AppError(400, 'MISSING_SESSION');
+    db.run('UPDATE call_sessions SET status = ?, ended_at = ? WHERE id = ?', ['ended', now(), sessionId]);
+    return { ok: true };
   });
 
   // meetings

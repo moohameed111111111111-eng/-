@@ -273,6 +273,34 @@ export const MIGRATIONS = [
   [
     `ALTER TABLE brief_messages ADD COLUMN attachments TEXT DEFAULT '[]'`,
   ],
+  // 1.8.0: call sessions and speakers for work voice calls.
+  [
+    `CREATE TABLE call_sessions (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES tasks(id),
+      user_input TEXT NOT NULL,
+      language TEXT,
+      member_count INTEGER,
+      status TEXT NOT NULL DEFAULT 'active',
+      summary TEXT,
+      call_log TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      ended_at INTEGER
+    )`,
+    `CREATE TABLE call_speakers (
+      session_id TEXT NOT NULL REFERENCES call_sessions(id),
+      member_id TEXT NOT NULL REFERENCES members(id),
+      speak_order INTEGER NOT NULL,
+      role TEXT NOT NULL DEFAULT 'contribution',
+      status TEXT NOT NULL DEFAULT 'pending',
+      context_input TEXT,
+      response_text TEXT,
+      audio_data TEXT,
+      updated_at INTEGER,
+      PRIMARY KEY (session_id, member_id, speak_order)
+    )`,
+  ],
 ];
 
 export function migrate(db) {

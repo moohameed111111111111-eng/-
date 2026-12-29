@@ -38,7 +38,7 @@ const mouse = () => matchMedia('(pointer: fine)').matches;
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
-function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {} }) {
+function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null }) {
   let how = way; let busy = false;
   let attachments = []; // attached files for work mode
   const alone = () => how === 'chat' && !!ai;
@@ -82,23 +82,14 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     onclick: () => openImageDialog() 
   }, icon('image'));
 
-  // Voice call button - like ChatGPT Voice Mode
-  let callActive = false;
-  let callStream = null;
-  let callAudioContext = null;
-  let callAnalyser = null;
-  let callMediaRecorder = null;
-  let callChunks = [];
-  let callListening = false;
-  let callSpeaking = false;
-  let callSilenceTimer = null;
-  
-  const voiceButton = h('button.attach-btn.voice-btn', { 
-    type: 'button', 
-    'aria-label': t('ch.voice.start'), 
-    title: t('ch.voice.start'),
-    onclick: () => toggleVoiceCall(),
-  }, icon('phone'));
+  // Work call button - only visible in Work mode
+  const workCallButton = h('button.call-btn', {
+    type: 'button',
+    'aria-label': t('ch.call'),
+    title: t('ch.call'),
+    onclick: () => { if (onStartCall) onStartCall(key); },
+    style: { display: how === 'work' ? '' : 'none' },
+  }, icon('phone'), h('span', t('ch.call')));
   
   const attachList = h('div.attach-list');
   const paintAttachments = () => {
@@ -108,6 +99,7 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   const updateAttachVisibility = () => { 
     attachButton.style.display = how === 'work' ? '' : 'none'; 
     attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none'; 
+    workCallButton.style.display = how === 'work' ? '' : 'none';
   };
   attachList.style.display = 'none';
   
@@ -126,7 +118,7 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
         drafts.delete(key); box.value = ''; attachments = []; paintAttachments(); box.dispatchEvent(new Event('input')); drafts.delete(key);
       } catch (x) { if (x.code === 'NOT_ENOUGH_CONNECTED') { est = await get('/estimate').catch(() => est); } fail(x.code === 'NOT_ENOUGH_CONNECTED' && !live() ? t('off.unsent') : errText(x)); } finally { sendButton.disabled = false; }
     },
-  }, h('label.sr', { for: 'say' }, t('ch.label')), box, attachList, h('div.composer-row', attachButton, imageButton, voiceButton, fileInput, h('span.grow'), sendButton, stopButton));
+  }, h('label.sr', { for: 'say' }, t('ch.label')), box, attachList, h('div.composer-row', attachButton, imageButton, workCallButton, fileInput, h('span.grow'), sendButton, stopButton));
 
   // Show attach button only in work mode
   updateAttachVisibility();
@@ -187,225 +179,6 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   }
 
 
-  // Voice Call functions - like ChatGPT Voice Mode
-  async function toggleVoiceCall() {
-    if (callActive) {
-      endVoiceCall();
-    } else {
-      await startVoiceCall();
-    }
-  }
-
-  async function startVoiceCall() {
-    if (busy || callActive) return;
-    
-    console.log('Starting voice call...');
-    
-    // Check if browser supports microphone
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      console.error('Browser does not support getUserMedia');
-      console.log('navigator.mediaDevices:', navigator.mediaDevices);
-      fail('المتصفح لا يدعم الميكروفون');
-      return;
-    }
-    
-    console.log('Browser supports getUserMedia, requesting permission...');
-    
-    try {
-      // Get microphone access
-      console.log('Calling getUserMedia...');
-      callStream = await navigator.mediaDevices.getUserMedia({ 
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        } 
-      });
-      console.log('Microphone access granted!', callStream);
-      
-      // Setup audio analysis for voice detection
-      callAudioContext = new AudioContext();
-      callAnalyser = callAudioContext.createAnalyser();
-      const source = callAudioContext.createMediaStreamSource(callStream);
-      source.connect(callAnalyser);
-      callAnalyser.fftSize = 256;
-      
-      callActive = true;
-      voiceButton.classList.add('active');
-      voiceButton.classList.remove('listening', 'processing', 'speaking');
-      voiceButton.innerHTML = icon('phone-off');
-      voiceButton.title = t('ch.voice.end');
-      
-      // Start listening loop
-      startListeningLoop();
-      
-    } catch (err) {
-      console.error('Voice call failed:', err);
-      
-      // Show specific error message based on error type
-      let errorMsg = t('ch.voice.error');
-      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-        errorMsg = 'تم رفض إذن الميكروفون. يرجى السماح بالوصول من إعدادات المتصفح.';
-      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-        errorMsg = 'لم يتم العثور على ميكروفون. يرجى توصيل ميكروفون والمحاولة مرة أخرى.';
-      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
-        errorMsg = 'لا يمكن الوصول إلى الميكروفون. قد يكون مستخدماً من تطبيق آخر.';
-      }
-      
-      fail(errorMsg);
-    }
-  }
-
-  function startListeningLoop() {
-    if (!callActive) return;
-    
-    callListening = true;
-    voiceButton.classList.add('listening');
-    voiceButton.classList.remove('processing', 'speaking');
-    
-    // Start recording
-    callMediaRecorder = new MediaRecorder(callStream);
-    callChunks = [];
-    
-    callMediaRecorder.ondataavailable = (e) => {
-      callChunks.push(e.data);
-    };
-    
-    callMediaRecorder.onstop = async () => {
-      if (!callActive) return;
-      
-      const audioBlob = new Blob(callChunks, { type: 'audio/webm' });
-      callListening = false;
-      
-      // Process the audio
-      voiceButton.classList.remove('listening');
-      voiceButton.classList.add('processing');
-      
-      await processVoiceInput(audioBlob);
-    };
-    
-    callMediaRecorder.start();
-    
-    // Monitor audio levels for silence detection
-    monitorAudioLevels();
-  }
-
-  function monitorAudioLevels() {
-    if (!callActive || !callListening) return;
-    
-    const dataArray = new Uint8Array(callAnalyser.frequencyBinCount);
-    let silenceStart = null;
-    const silenceThreshold = 15; // Adjust based on testing
-    const silenceDuration = 1500; // 1.5 seconds of silence
-    
-    const check = () => {
-      if (!callActive || !callListening) return;
-      
-      callAnalyser.getByteFrequencyData(dataArray);
-      const average = dataArray.reduce((a, b) => a + b) / dataArray.length;
-      
-      if (average < silenceThreshold) {
-        if (!silenceStart) {
-          silenceStart = Date.now();
-        } else if (Date.now() - silenceStart > silenceDuration) {
-          // Silence detected - stop recording
-          callMediaRecorder.stop();
-          return;
-        }
-      } else {
-        silenceStart = null;
-      }
-      
-      requestAnimationFrame(check);
-    };
-    
-    check();
-  }
-
-  async function processVoiceInput(audioBlob) {
-    if (!callActive) return;
-    
-    try {
-      // Convert audio to base64
-      const reader = new FileReader();
-      const audioBase64 = await new Promise((resolve, reject) => {
-        reader.onloadend = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(audioBlob);
-      });
-      
-      // Send to backend
-      const result = await post('/voice/call', {
-        audio: audioBase64,
-        taskId: key === 'new' ? null : key,
-      });
-      
-      if (!result.ok || !result.responses || result.responses.length === 0) {
-        // No response, go back to listening
-        startListeningLoop();
-        return;
-      }
-      
-      // Play all responses
-      voiceButton.classList.remove('processing');
-      voiceButton.classList.add('speaking');
-      
-      for (const response of result.responses) {
-        if (response.audio && callActive) {
-          await playVoiceAudio(response.audio);
-        }
-      }
-      
-      // Update UI if needed
-      if (result.chatId && key === 'new') {
-        await refreshSide();
-      }
-      
-      // Go back to listening
-      if (callActive) {
-        startListeningLoop();
-      }
-      
-    } catch (err) {
-      console.error('Voice input processing failed:', err);
-      if (callActive) {
-        startListeningLoop();
-      }
-    }
-  }
-
-  async function playVoiceAudio(audioBase64) {
-    return new Promise((resolve, reject) => {
-      const audio = new Audio(audioBase64);
-      audio.onended = resolve;
-      audio.onerror = reject;
-      audio.play().catch(reject);
-    });
-  }
-
-  function endVoiceCall() {
-    callActive = false;
-    callListening = false;
-    
-    if (callMediaRecorder && callMediaRecorder.state !== 'inactive') {
-      callMediaRecorder.stop();
-    }
-    
-    if (callStream) {
-      callStream.getTracks().forEach(track => track.stop());
-      callStream = null;
-    }
-    
-    if (callAudioContext) {
-      callAudioContext.close();
-      callAudioContext = null;
-    }
-    
-    voiceButton.classList.remove('active', 'listening', 'processing', 'speaking');
-    voiceButton.innerHTML = icon('phone');
-    voiceButton.title = t('ch.voice.start');
-  }
-  function choose(k) { how = k; if (key === 'new') newWay = k; paint(); updateAttachVisibility(); box.focus(); }
   function paint() {
     box.placeholder = alone() ? t('way.ai.ph', { who: ai.name }) : t(`way.${how}.ph`);
   }
@@ -426,7 +199,8 @@ export async function start({ go, refreshSide, boot, query }) {
   const [est, picked] = await Promise.all([get('/estimate'), findAi(query.ai || newAi?.id)]);
   if (query.ai) { history.replaceState(null, '', '#/'); if (picked) newWay = 'chat'; }
   newAi = picked;
-  const none = !boot.providers.some((p) => p.kind === 'chat' && p.hasKey); // nothing connected on this device yet
+  // Check if any chat provider is available (via server proxy or local key)
+  const none = !boot.providers.some((p) => p.kind === 'chat' && (p.hasKey || p.relayRequired));
   const dock = composer({
     key: 'new', est, way: newWay, ai: newAi, fix: !none, refreshSide,
     send: async (message) => { const v = await post('/chats', message); refreshSide(); go(`#/c/${v.id}`); },
@@ -470,7 +244,11 @@ export default async function chat({ id, every, refreshSide, query }) {
   const say = async (message) => { follow = true; picked = null; take(await post(`/chats/${id}/say`, message)); refreshSide(); toEnd(); };
   const again = () => say({ text: '', how: v.kind === 'task' ? 'task' : 'chat' });
 
-  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); } });
+  // Call overlay state
+  let callOverlay = null;
+  let callContainer = null;
+
+  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onStartCall: openCall });
   const quick = h('button.btn', { type: 'button', onclick: act(() => say({ text: t('ch.now.text'), how: 'task' })) }, t('ch.now'));
 
   function planCard(m) {
@@ -553,6 +331,39 @@ export default async function chat({ id, every, refreshSide, query }) {
   draw();
   if (v.busy) watch();
 
+  // ---- Call overlay integration ----
+  callContainer = h('div.call-container');
+
+  async function openCall(taskId) {
+    if (callOverlay) return; // already open
+
+    const members = v.members.filter((m) => m.enabled).map((m) => ({
+      id: m.id,
+      name_ar: m.name_ar,
+      name_en: m.name_en,
+      role_key: m.role_key,
+      avatar: m.avatar || m.role_key,
+      is_chair: m.is_chair,
+    }));
+
+    const { callView } = await import('./call.js');
+    callOverlay = callView({
+      taskId,
+      members,
+      onStart: null,
+      onClose: () => {
+        if (callContainer) callContainer.innerHTML = '';
+        callOverlay = null;
+      },
+    });
+
+    callContainer.appendChild(callOverlay.el);
+
+    // Auto-start with the task title or a greeting
+    const title = v.title || 'نقاش المجلس';
+    callOverlay.start(title);
+  }
+
   // ---- new: chat toolbar with export & pin ----
   const toolbar = h('div.chat-toolbar',
     h('div.tools-left', h('span.msg-time', icon('clock'), fmt.dateTime(v.items.at(-1)?.created_at || Date.now()))),
@@ -561,7 +372,7 @@ export default async function chat({ id, every, refreshSide, query }) {
 
   return {
     title: v.title, kind: 'chat', bar: [h('h1', { tabindex: '-1' }, said(v.title))],
-    el: [toolbar, log, live, dock.el],
+    el: [toolbar, log, live, dock.el, callContainer],
     ready: () => {
       dock.grow(); if (mouse()) dock.box.focus({ preventScroll: true });
       if (v.busy) toEnd(); else { const asked = v.items.findLast((m) => m.type === 'user'); if (v.items.length > 2) nodes.get(asked.id).el.scrollIntoView({ block: 'start' }); }
