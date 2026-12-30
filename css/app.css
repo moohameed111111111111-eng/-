@@ -453,27 +453,48 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
   background: rgba(239, 68, 68, 0.4);
 }
 
-/* 2x2 Grid */
+/* Square 2x2 grid: two square panels per row on every screen size */
 .call-grid {
-  flex: 1;
+  flex: none;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 12px;
   padding: 16px;
   overflow: hidden;
+  width: min(100%, clamp(240px, calc(100dvh - 290px), 620px));
+  aspect-ratio: 1 / 1;
+  margin-inline: auto;
+  margin-block: auto;
 }
 
 @media (max-width: 600px) {
   .call-grid {
-    grid-template-columns: 1fr;
-    grid-template-rows: repeat(4, 1fr);
     gap: 8px;
-    padding: 8px;
+    padding: 10px;
+  }
+
+  .member-panel {
+    padding: 10px;
+    border-radius: 14px;
+  }
+
+  .panel-avatar {
+    margin-bottom: 8px;
+  }
+
+  .panel-avatar .avatar {
+    width: 58px;
+    height: 58px;
+    border-width: 2px;
+  }
+
+  .member-name {
+    font-size: 0.9rem;
   }
 }
 
-/* Member Panel */
+/* Member Panel: a square tile filling its grid cell */
 .member-panel {
   background: rgba(30, 15, 60, 0.8);
   border: 2px solid rgba(139, 92, 246, 0.2);
@@ -482,10 +503,14 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 14px;
   position: relative;
   transition: all 0.3s ease;
   overflow: hidden;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
 }
 
 .member-panel.state-speaking {
