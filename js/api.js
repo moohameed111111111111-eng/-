@@ -9,8 +9,15 @@ try { token = localStorage.getItem('council.token'); } catch { /* storage blocke
 
 export async function initTransport() {
   if (document.querySelector('meta[name=council-host]')?.content === 'browser') {
-    direct = await (await import('/browser-host.js')).createBrowserApp();
-    return;
+    try {
+      direct = await (await import('/browser-host.js')).createBrowserApp();
+      return;
+    } catch (e) {
+      // Browser host unavailable (e.g. WebAssembly/IndexedDB blocked): fall back to the server API
+      // instead of failing the whole page. The server runs the same core (api/[[...path]].mjs).
+      console.error('Browser host failed, falling back to server API:', e);
+      direct = null;
+    }
   }
   if (!window.CouncilBridge) return;
   const host = await import('/android-host.js');

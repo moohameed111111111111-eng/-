@@ -203,6 +203,11 @@ async function start() {
   shell(); render();
   // Keys the owner added to the site since the last visit are connected now.
   if (boot.shared?.on && !location.hash.startsWith('#/join/')) post('/shared/sync').then(async (r) => { if (!r.changed) return; await refreshBoot(); if (/^(#\/?|#\/ais)?$/.test(location.hash)) render(); }).catch(() => {});
+  else if (boot.shared && document.querySelector('meta[name=council-host]')?.content === 'browser') {
+    // Open access on the web site: the server keeps the owner's keys in its environment and
+    // api/ai.mjs needs no code, so connect them automatically instead of asking for a code.
+    post('/shared', { code: 'OPENACCESS-000001' }).then(async (r) => { if (!r.on) return; await refreshBoot(); if (/^(#\/?|#\/ais)?$/.test(location.hash)) render(); }).catch(() => {});
+  }
 }
 
 addEventListener('hashchange', render);

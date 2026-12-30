@@ -186,6 +186,7 @@ export const PROVIDERS = Object.freeze({
     routes: [
       { method: 'GET', path: /^\/ai\/models\/search$/, kind: 'free-read' },
       { method: 'POST', path: /^\/ai\/v1\/chat\/completions$/, kind: 'generate' },
+      { method: 'POST', path: /^\/ai\/run\/@cf\/.+$/, kind: 'image' },
     ],
     freeGeneration: true,
     billingAckRequired: false,
@@ -430,7 +431,7 @@ const BODY_ALLOW = Object.freeze({
   groq: ['model', 'messages', 'max_completion_tokens', 'temperature', 'response_format', 'reasoning_effort', 'reasoning_format', 'stream'],
   openrouter: ['model', 'messages', 'max_tokens', 'temperature', 'response_format', 'provider', 'stream'],
   mistral: ['model', 'messages', 'max_tokens', 'temperature', 'response_format', 'stream'],
-  cloudflare: ['model', 'messages', 'max_tokens', 'temperature', 'response_format', 'stream'],
+  cloudflare: ['model', 'messages', 'max_tokens', 'temperature', 'response_format', 'stream', 'prompt', 'width', 'height', 'num_steps', 'guidance'], // image fields only pass with a whitelisted image model below
   freeai: ['model', 'messages', 'max_tokens', 'temperature', 'response_format', 'stream'], // never tools: the auto routes may pick a model that cannot take them
   opencode: ['model', 'messages', 'max_tokens', 'temperature', 'response_format', 'stream'], // never tools: a paid model could be reached // never tools or ai.run: both can cost more neurons
   gemini: ['systemInstruction', 'contents', 'generationConfig'],
@@ -455,6 +456,15 @@ export function assertRequestAllowed(providerId, req, approvedModel) {
   if (extra.length) throw new PolicyError('BODY_NOT_ALLOWED', { fields: extra });
   if (route.kind === 'search') {
     if (body.search_depth !== 'basic') throw new PolicyError('BODY_NOT_ALLOWED', { fields: ['search_depth'] }); // deeper costs more
+    return route.kind;
+  }
+  if (route.kind === 'image') {
+    // Workers AI run endpoint: the model travels in the path, not the body.
+    // Only the free image models may pass, and only the exact approved one.
+    const sentImageModel = decodeURIComponent(url.pathname.replace(/^\/ai\/run\//, ''));
+    if (!CLOUDFLARE_IMAGE_MODELS.includes(sentImageModel) || sentImageModel !== approvedModel) {
+      throw new PolicyError('MODEL_NOT_FREE', { model: sentImageModel });
+    }
     return route.kind;
   }
   const sentModel = providerId === 'gemini'
