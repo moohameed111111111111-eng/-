@@ -13,7 +13,8 @@ export function viaOwner(url, headers) {
   if (!id) return null;
   // Check if there's a specific code in headers, otherwise use default
   const code = Object.values(headers || {}).map((v) => /(?:^|\s)council-([A-Z0-9]+)$/.exec(v)?.[1]).find(Boolean) || DEFAULT_CODE;
-  return { url: ENDPOINT, headers: { accept: 'application/json', 'content-type': 'application/json', authorization: `Bearer ${code}`, 'x-council-to': id + u.pathname } };
+  const originalType = headers?.['content-type'] || headers?.['Content-Type'];
+  return { url: ENDPOINT, headers: { accept: 'application/json', 'content-type': originalType || 'application/json', authorization: `Bearer ${code}`, 'x-council-to': id + u.pathname } };
 }
 
 export async function list(code) {
