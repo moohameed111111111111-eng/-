@@ -807,22 +807,57 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
   to { opacity: 0; }
 }
 
-/* Work call button in composer */
+/* Voice call button in composer, with the four council bears inside it */
 .call-btn {
   background: rgba(139, 92, 246, 0.2);
   border: 1px solid rgba(139, 92, 246, 0.4);
   color: #a78bfa;
-  border-radius: 8px;
-  padding: 6px 12px;
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 4px 10px;
   cursor: pointer;
   font-size: 0.85rem;
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: none;
   transition: all 0.2s;
 }
 
 .call-btn:hover {
   background: rgba(139, 92, 246, 0.4);
   color: #e9d5ff;
+}
+
+.call-bears {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.call-bears .avatar {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 2px solid rgba(233, 213, 255, 0.85);
+  background: #2a174d;
+  object-fit: cover;
+  margin-inline-start: -8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.call-bears .avatar:first-child {
+  margin-inline-start: 0;
+}
+
+@media (max-width: 520px) {
+  .call-btn .call-label {
+    display: none;
+  }
+
+  .call-bears .avatar {
+    width: 22px;
+    height: 22px;
+    margin-inline-start: -7px;
+  }
 }
