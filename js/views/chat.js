@@ -82,13 +82,13 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     onclick: () => openImageDialog() 
   }, icon('image'));
 
-  // Work call button - only visible in Work mode
+  // Voice call button: shown wherever a call can continue this conversation.
   const workCallButton = h('button.call-btn', {
     type: 'button',
     'aria-label': t('ch.call'),
     title: t('ch.call'),
     onclick: () => { if (onStartCall) onStartCall(key); },
-    style: { display: how === 'work' ? '' : 'none' },
+    style: { display: onStartCall ? '' : 'none' },
   }, icon('phone'), h('span', t('ch.call')));
   
   const attachList = h('div.attach-list');
@@ -96,10 +96,10 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     attachList.replaceChildren(...attachments.map((f, i) => h('span.attach-item', h('span', f.name), h('button', { type: 'button', onclick: () => { attachments.splice(i, 1); paintAttachments(); } }, '×'))));
     attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
   };
-  const updateAttachVisibility = () => { 
-    attachButton.style.display = how === 'work' ? '' : 'none'; 
-    attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none'; 
-    workCallButton.style.display = how === 'work' ? '' : 'none';
+  const updateAttachVisibility = () => {
+    attachButton.style.display = how === 'work' ? '' : 'none';
+    attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
+    workCallButton.style.display = onStartCall ? '' : 'none';
   };
   attachList.style.display = 'none';
   
@@ -348,10 +348,21 @@ export default async function chat({ id, every, refreshSide, query }) {
     }));
 
     const { callView } = await import('./call.js');
+    const sendText = async (text) => {
+      const w = wayNow();
+      const payload = { text, how: w === 'work' ? 'task' : w, ...(w === 'chat' ? { ai: picked?.id || v.ai || null } : {}) };
+      const nv = await post(`/chats/${id}/say`, payload);
+      follow = true;
+      take(nv);
+      refreshSide();
+      toEnd();
+      return nv;
+    };
     callOverlay = callView({
-      taskId,
+      taskId: id,
       members,
-      onStart: null,
+      initialView: v,
+      sendText,
       onClose: () => {
         if (callContainer) callContainer.innerHTML = '';
         callOverlay = null;
@@ -359,10 +370,7 @@ export default async function chat({ id, every, refreshSide, query }) {
     });
 
     callContainer.appendChild(callOverlay.el);
-
-    // Auto-start with the task title or a greeting
-    const title = v.title || 'نقاش المجلس';
-    callOverlay.start(title);
+    callOverlay.start();
   }
 
   // ---- new: chat toolbar with export & pin ----

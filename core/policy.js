@@ -186,7 +186,7 @@ export const PROVIDERS = Object.freeze({
     routes: [
       { method: 'GET', path: /^\/ai\/models\/search$/, kind: 'free-read' },
       { method: 'POST', path: /^\/ai\/v1\/chat\/completions$/, kind: 'generate' },
-      { method: 'POST', path: /^\/ai\/run\/@cf\/.+$/, kind: 'image' },
+      { method: 'POST', path: /^\/ai\/run\/@cf\/.+$/, kind: 'run' },
     ],
     freeGeneration: true,
     billingAckRequired: false,
@@ -451,20 +451,30 @@ export function assertRequestAllowed(providerId, req, approvedModel) {
   if (route.kind === 'free-read') return route.kind;
   if (!p.freeGeneration) throw new PolicyError('NO_FREE_API', { providerId });
 
+  if (route.kind === 'run') {
+    // Workers AI run endpoint: the model travels in the path, not the body.
+    // Only whitelisted free image/audio models may pass, and only the exact approved one.
+    const sentRunModel = decodeURIComponent(url.pathname.replace(/^\/ai\/run\//, ''));
+    const runAllowed = [...CLOUDFLARE_IMAGE_MODELS, ...CLOUDFLARE_AUDIO_MODELS];
+    if (!runAllowed.includes(sentRunModel) || sentRunModel !== approvedModel) {
+      throw new PolicyError('MODEL_NOT_FREE', { model: sentRunModel });
+    }
+    const ctype = String(req.headers?.['content-type'] || req.headers?.['Content-Type'] || '');
+    const isBinaryBody = req.body instanceof Uint8Array || req.body instanceof ArrayBuffer || ArrayBuffer.isView(req.body) || ctype.startsWith('audio/');
+    if (isBinaryBody) return route.kind; // speech-to-text uploads raw audio bytes
+    let runBody;
+    try { runBody = JSON.parse(req.body); } catch { throw new PolicyError('BODY_NOT_ALLOWED'); }
+    const runFields = CLOUDFLARE_IMAGE_MODELS.includes(sentRunModel) ? ['prompt', 'width', 'height', 'num_steps', 'guidance'] : ['text'];
+    const runExtra = Object.keys(runBody || {}).filter((k) => !runFields.includes(k));
+    if (runExtra.length) throw new PolicyError('BODY_NOT_ALLOWED', { fields: runExtra });
+    return route.kind;
+  }
+
   const body = JSON.parse(req.body);
   const extra = Object.keys(body).filter((k) => !BODY_ALLOW[providerId].includes(k));
   if (extra.length) throw new PolicyError('BODY_NOT_ALLOWED', { fields: extra });
   if (route.kind === 'search') {
     if (body.search_depth !== 'basic') throw new PolicyError('BODY_NOT_ALLOWED', { fields: ['search_depth'] }); // deeper costs more
-    return route.kind;
-  }
-  if (route.kind === 'image') {
-    // Workers AI run endpoint: the model travels in the path, not the body.
-    // Only the free image models may pass, and only the exact approved one.
-    const sentImageModel = decodeURIComponent(url.pathname.replace(/^\/ai\/run\//, ''));
-    if (!CLOUDFLARE_IMAGE_MODELS.includes(sentImageModel) || sentImageModel !== approvedModel) {
-      throw new PolicyError('MODEL_NOT_FREE', { model: sentImageModel });
-    }
     return route.kind;
   }
   const sentModel = providerId === 'gemini'

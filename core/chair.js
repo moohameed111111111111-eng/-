@@ -37,9 +37,13 @@ export class Chair {
 
   // Stores what the user said. Without new text it returns the last message if that one still waits for an answer.
   record(task, text, kind, attachments = []) {
-    // Always embed file contents in the message text so the AI can see them
-    const fileEmbed = attachments.length ? '\n\n' + attachments.map((f) => `[File: ${f.name}]\n${f.content}`).join('\n\n') : '';
-    const said = clean(text + fileEmbed, 100000);
+    // Always embed file contents in the message text so the AI can see them.
+    // A missing text must stay empty: `undefined + ''` would become the literal word "undefined".
+    const rawText = typeof text === 'string' ? text : '';
+    const safeAttachments = Array.isArray(attachments) ? attachments : [];
+    const fileEmbed = safeAttachments.length ? '\n\n' + safeAttachments.map((f) => `[File: ${f.name}]\n${f.content ?? ''}`).join('\n\n') : '';
+    const justText = clean(rawText, 100000);
+    const said = clean(rawText + fileEmbed, 100000);
     const t = this.now();
     // Check if the attachments column exists (for backward compatibility with older databases)
     const hasAttachments = this.db.all("PRAGMA table_info(brief_messages)").some((col) => col.name === 'attachments');
@@ -56,8 +60,14 @@ export class Chair {
           this.db.run(`INSERT INTO brief_messages (id, task_id, author, source, content, created_at) VALUES (?,?, 'user', 'user', ?,?)`, [last.id, task.id, content, at]);
         }
       };
-      if (!last) add(openingText(task), task.created_at); // the task as the user wrote it opens the conversation
-      if (said || attachments.length) add(said, t, attachments);
+      if (!last) {
+        // The task as the user wrote it opens the conversation. When this call carries that
+        // same first text (a new chat), store it once, with any files, instead of duplicating it.
+        const opening = openingText(task);
+        if (!justText) add(clean(opening + fileEmbed, 100000), task.created_at, safeAttachments);
+        else if (justText === opening) add(said, task.created_at, safeAttachments);
+        else { add(opening, task.created_at, safeAttachments); add(said, t, safeAttachments); }
+      } else if (said) add(said, t, safeAttachments);
       this.touch(task.id);
       return last.author === 'user' ? last.id : null;
     });
