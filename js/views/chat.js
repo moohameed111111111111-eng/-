@@ -38,7 +38,7 @@ const mouse = () => matchMedia('(pointer: fine)').matches;
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
-function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null }) {
+function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null, callMembers = [] }) {
   let how = way; let busy = false;
   let attachments = []; // attached files for work mode
   const alone = () => how === 'chat' && !!ai;
@@ -82,14 +82,22 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     onclick: () => openImageDialog() 
   }, icon('image'));
 
-  // Voice call button: shown wherever a call can continue this conversation.
+  // Voice call button: shown wherever a call can continue this conversation, with the
+  // four council bears stacked inside it so the group call is recognisable at a glance.
+  const defaultBears = [['strategist', 'olivia'], ['critic', 'ethan'], ['researcher', 'sophia'], ['engineer', 'liam']].map(([role_key, bear]) => ({ role_key, avatar: bear }));
+  const seenBears = new Set();
+  const callBears = [...(Array.isArray(callMembers) ? callMembers : []), ...defaultBears]
+    .filter((m) => m && m.enabled !== false)
+    .filter((m) => { const bearKey = m.role_key || m.avatar; if (!bearKey || seenBears.has(bearKey)) return false; seenBears.add(bearKey); return true; })
+    .slice(0, 4);
+  const callBearStack = h('span.call-bears', { 'aria-hidden': 'true' }, ...callBears.map((m) => avatar(m)));
   const workCallButton = h('button.call-btn', {
     type: 'button',
     'aria-label': t('ch.call'),
     title: t('ch.call'),
     onclick: () => { if (onStartCall) onStartCall(key); },
     style: { display: onStartCall ? '' : 'none' },
-  }, icon('phone'), h('span', t('ch.call')));
+  }, icon('phone'), callBearStack, h('span.call-label', t('ch.call')));
   
   const attachList = h('div.attach-list');
   const paintAttachments = () => {
@@ -202,11 +210,36 @@ export async function start({ go, refreshSide, boot, query }) {
   newAi = picked;
   // Check if any chat provider is available (via server proxy or local key)
   const none = !boot.providers.some((p) => p.kind === 'chat' && (p.hasKey || p.relayRequired));
+  let homeCall = null; let homeTaskId = null; let homeView = null;
+  const homeCallContainer = h('div.call-container');
   const dock = composer({
-    key: 'new', est, way: newWay, ai: newAi, fix: !none, refreshSide,
+    key: 'new', est, way: newWay, ai: newAi, fix: !none, refreshSide, callMembers: boot.members,
     send: async (message) => { const v = await post('/chats', message); refreshSide(); go(`#/c/${v.id}`); },
+    onStartCall: openHomeCall,
   });
   const seats = boot.members.filter((m) => m.enabled);
+
+  async function openHomeCall() {
+    if (homeCall) return;
+    const { callView } = await import('./call.js');
+    homeCall = callView({
+      taskId: null,
+      getTaskId: () => homeTaskId,
+      members: seats,
+      initialView: homeView,
+      sendText: async (text) => {
+        const payload = { text, how: newWay === 'work' ? 'task' : newWay, ...(newWay === 'chat' ? { ai: newAi?.id || null } : {}) };
+        const view = !homeTaskId ? await post('/chats', payload) : await post(`/chats/${homeTaskId}/say`, payload);
+        if (!homeTaskId) homeTaskId = view.id;
+        homeView = view;
+        refreshSide();
+        return view;
+      },
+      onClose: () => { homeCallContainer.innerHTML = ''; homeCall = null; },
+    });
+    homeCallContainer.appendChild(homeCall.el);
+    homeCall.start();
+  }
 
   // Simple Chat/Work tabs at the top
   const tabs = h('div.mode-tabs',
@@ -225,6 +258,7 @@ export async function start({ go, refreshSide, boot, query }) {
         h('h1', { tabindex: '-1' }, t('home.title'))),
       tabs,
       dock.el,
+      homeCallContainer,
       none ? h('div.connect', boot.shared && codePanel(boot.shared.on, { go }), h('a.btn', { class: boot.shared ? '' : 'primary', href: '#/api' }, icon('api'), t('off.key')))
         : h('ul.ideas', { 'aria-label': t('ideas.label') }, Object.keys(WAYS).map((k) => h('li', h('button', { type: 'button', onclick: () => dock.use(t(`idea.${k}`), k) }, icon(WAYS[k]), h('span', h('b', t(`way.${k}`)), t(`idea.${k}`)))))),
     ],
@@ -249,7 +283,7 @@ export default async function chat({ id, every, refreshSide, query }) {
   let callOverlay = null;
   let callContainer = null;
 
-  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onStartCall: openCall });
+  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, callMembers: v.members, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onStartCall: openCall });
   const quick = h('button.btn', { type: 'button', onclick: act(() => say({ text: t('ch.now.text'), how: 'task' })) }, t('ch.now'));
 
   function planCard(m) {

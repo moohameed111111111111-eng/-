@@ -12,7 +12,7 @@ const cleanSpoken = (text) => {
   return s.replace(/[#>*_`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1600);
 };
 
-export function callView({ taskId, members = [], initialView = null, sendText, onClose }) {
+export function callView({ taskId, getTaskId = null, members = [], initialView = null, sendText, onClose }) {
   let open = true;
   let listening = false;
   let busy = false;
@@ -133,7 +133,9 @@ export function callView({ taskId, members = [], initialView = null, sendText, o
     await speakNewItems(view);
     for (let i = 0; i < 80 && open && view?.busy; i++) {
       await wait(1500);
-      view = await get(`/chats/${taskId}`).catch(() => view);
+      const currentTaskId = getTaskId ? getTaskId() : taskId;
+      if (!currentTaskId) break;
+      view = await get(`/chats/${currentTaskId}`).catch(() => view);
       await speakNewItems(view);
     }
     return view;
