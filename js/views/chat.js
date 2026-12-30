@@ -227,8 +227,10 @@ export async function start({ go, refreshSide, boot, query }) {
       getTaskId: () => homeTaskId,
       members: seats,
       initialView: homeView,
+      councilCall: true,
       sendText: async (text) => {
-        const payload = { text, how: newWay === 'work' ? 'task' : newWay, ...(newWay === 'chat' ? { ai: newAi?.id || null } : {}) };
+        // A call with the four bears is a council call: everyone answers, each in their own voice.
+        const payload = { text, how: 'debate' };
         const view = !homeTaskId ? await post('/chats', payload) : await post(`/chats/${homeTaskId}/say`, payload);
         if (!homeTaskId) homeTaskId = view.id;
         homeView = view;
@@ -383,8 +385,8 @@ export default async function chat({ id, every, refreshSide, query }) {
 
     const { callView } = await import('./call.js');
     const sendText = async (text) => {
-      const w = wayNow();
-      const payload = { text, how: w === 'work' ? 'task' : w, ...(w === 'chat' ? { ai: picked?.id || v.ai || null } : {}) };
+      // A call with the four bears is a council call: everyone answers, each in their own voice.
+      const payload = { text, how: 'debate' };
       const nv = await post(`/chats/${id}/say`, payload);
       follow = true;
       take(nv);
@@ -396,6 +398,7 @@ export default async function chat({ id, every, refreshSide, query }) {
       taskId: id,
       members,
       initialView: v,
+      councilCall: true,
       sendText,
       onClose: () => {
         if (callContainer) callContainer.innerHTML = '';
