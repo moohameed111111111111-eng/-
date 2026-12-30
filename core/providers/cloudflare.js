@@ -49,12 +49,12 @@ export default {
     text: json?.transcription || json?.text || '',
   }),
 
-  // Text-to-speech - Deepgram Aura 2
-  buildSpeech: ({ model, text }) => ({
+  // Text-to-speech - Deepgram Aura 2. The speaker picks whose voice reads the text.
+  buildSpeech: ({ model, text, speaker }) => ({
     method: 'POST',
     url: `${BASE}/run/${model}`,
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, ...(speaker ? { speaker } : {}) }),
   }),
   parseSpeech: (buffer) => ({
     audio: buffer,

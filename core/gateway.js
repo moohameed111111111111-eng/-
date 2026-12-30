@@ -466,11 +466,11 @@ export class Gateway {
   }
 
   // Convert text to speech
-  async textToSpeech({ provider, model, text, signal }) {
+  async textToSpeech({ provider, model, text, speaker, signal }) {
     const connector = CONNECTORS[provider];
     if (!connector.buildSpeech) throw new CallError('TTS_NOT_SUPPORTED');
     
-    const req = connector.buildSpeech({ model, text });
+    const req = connector.buildSpeech({ model, text, speaker });
     const { res, key, latency } = await this.send(provider, req, { purpose: 'tts', model, signal });
     
     if (res.status >= 200 && res.status < 300) {
@@ -481,6 +481,7 @@ export class Gateway {
         contentType: parsed.contentType || 'audio/mpeg',
         provider,
         model,
+        speaker: speaker || null,
         latency,
       };
     } else {

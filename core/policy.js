@@ -464,7 +464,7 @@ export function assertRequestAllowed(providerId, req, approvedModel) {
     if (isBinaryBody) return route.kind; // speech-to-text uploads raw audio bytes
     let runBody;
     try { runBody = JSON.parse(req.body); } catch { throw new PolicyError('BODY_NOT_ALLOWED'); }
-    const runFields = CLOUDFLARE_IMAGE_MODELS.includes(sentRunModel) ? ['prompt', 'width', 'height', 'num_steps', 'guidance'] : ['text'];
+    const runFields = CLOUDFLARE_IMAGE_MODELS.includes(sentRunModel) ? ['prompt', 'width', 'height', 'num_steps', 'guidance'] : ['text', 'speaker'];
     const runExtra = Object.keys(runBody || {}).filter((k) => !runFields.includes(k));
     if (runExtra.length) throw new PolicyError('BODY_NOT_ALLOWED', { fields: runExtra });
     return route.kind;

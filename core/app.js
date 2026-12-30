@@ -470,11 +470,11 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
 
   // Text-to-speech
   on('POST', '/audio/speak', async ({ body }) => {
-    const { provider, model, text } = body;
+    const { provider, model, text, speaker } = body;
     if (!provider || !model || !text) throw new AppError(400, 'MISSING_PARAMS');
     if (text.length > 5000) throw new AppError(400, 'TEXT_TOO_LONG');
     
-    const result = await gateway.textToSpeech({ provider, model, text });
+    const result = await gateway.textToSpeech({ provider, model, text, speaker });
     
     // Convert binary to base64 in chunks (spreading a whole audio file can overflow the stack)
     const bytes = result.audio instanceof Uint8Array ? result.audio : new Uint8Array(result.audio);
@@ -487,6 +487,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       audio: `data:${result.contentType};base64,${base64}`,
       provider,
       model,
+      speaker: result.speaker || speaker || null,
       latency: result.latency,
     };
   });
