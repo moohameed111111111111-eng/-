@@ -9,10 +9,10 @@ import { get, post } from '../api.js';
 import { lang, t } from '../i18n.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const cleanSpoken = (text) => {
+const cleanSpoken = (text, cap = 1600) => {
   let s = String(text || '').trim();
   if (s.startsWith('{')) { try { s = String(JSON.parse(s).message || s); } catch { /* keep the raw text */ } }
-  return s.replace(/[#>*_`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1600);
+  return s.replace(/[#>*_`]/g, '').replace(/\s+/g, ' ').trim().slice(0, cap);
 };
 
 export function callView({ taskId, getTaskId = null, members = [], initialView = null, sendText, onClose, councilCall = true }) {
@@ -34,6 +34,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   let discardNextRecording = false;
   let recorderMonitor = null;
   let recorderAudioCtx = null;
+  let recNetFailures = 0; // consecutive recognition failures caused by a weak connection
   const knownIds = new Set();
   function rememberView(view) {
     for (const item of view?.items || []) {
@@ -52,6 +53,36 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   const SERVER_VOICES = ['asteria', 'orion', 'luna', 'apollo'];
   let currentAudio = null;
 
+  // Weak-internet resilience: transient failures (offline, timeout, 429/5xx) are retried
+  // with backoff instead of dropping the turn, so a call still answers on a poor connection.
+  const isTransient = (e) => !e || e.status === 0 || e.status === 429 || e.status >= 500
+    || ['NETWORK', 'SERVER_OFFLINE'].includes(e.code) || e.name === 'AbortError' || e.name === 'TimeoutError';
+  async function retryNet(fn, { attempts = 4, timeoutMs = 0, onRetry = null } = {}) {
+    let last = null;
+    for (let i = 1; i <= attempts; i++) {
+      try {
+        if (timeoutMs) {
+          let timer;
+          const timeout = new Promise((_, reject) => { timer = setTimeout(() => { const e = new Error('timeout'); e.name = 'TimeoutError'; e.status = 0; e.code = 'NETWORK'; reject(e); }, timeoutMs); });
+          try { return await Promise.race([fn(i), timeout]); } finally { clearTimeout(timer); }
+        }
+        return await fn(i);
+      } catch (e) {
+        last = e;
+        if (!open || !isTransient(e) || i === attempts) throw e;
+        onRetry?.(i, e);
+        await wait(Math.min(1000 * 2 ** (i - 1), 8000) + Math.random() * 300);
+      }
+    }
+    throw last;
+  }
+  const netInfo = () => {
+    const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    const type = String(c?.effectiveType || '');
+    return { type, down: c?.downlink, slow: !!c?.saveData || ['slow-2g', '2g', '3g'].includes(type), offline: navigator.onLine === false };
+  };
+  const spokenCap = () => (netInfo().slow ? 800 : 1600);
+
   function serverVoiceFor(member) {
     if (SERVER_VOICE_BY_ROLE[member?.role_key]) return SERVER_VOICE_BY_ROLE[member.role_key];
     if (SERVER_VOICE_BY_AVATAR[member?.avatar]) return SERVER_VOICE_BY_AVATAR[member.avatar];
@@ -61,6 +92,26 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
 
   const statusEl = h('span.call-status', t('call.active'));
   const timerEl = h('span.call-timer', '00:00');
+  const netEl = h('span.call-net');
+  const paintNet = () => {
+    const n = netInfo();
+    let cls = 'good'; let label = '';
+    if (n.offline) { cls = 'off'; label = t('call.net.offline'); }
+    else {
+      const parts = [];
+      if (n.type) parts.push(n.type.toUpperCase());
+      if (typeof n.down === 'number') parts.push(`~${n.down} Mbps`);
+      if (n.slow) { cls = 'weak'; label = `${t('call.net.weak')}${parts.length ? ` (${parts.join(' \u00b7 ')})` : ''}`; }
+      else label = parts.join(' \u00b7 ') || t('call.net.ok');
+    }
+    netEl.className = `call-net ${cls}`;
+    netEl.textContent = label;
+  };
+  paintNet();
+  const onNetChange = () => paintNet();
+  window.addEventListener('online', onNetChange);
+  window.addEventListener('offline', onNetChange);
+  navigator.connection?.addEventListener?.('change', onNetChange);
   const transcriptEl = h('div.call-transcript');
   const panels = new Map();
 
@@ -107,23 +158,32 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   const clearDraft = () => { draftEl?.remove(); draftEl = null; };
 
   async function speakWithServer(text, member) {
-    try {
-      const r = await post('/audio/speak', { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) });
-      if (!r.ok || !r.audio || !open) return false;
-      await new Promise((resolve, reject) => {
-        const a = new Audio(r.audio);
-        currentAudio = a;
-        const done = (fn) => (value) => { if (currentAudio === a) currentAudio = null; fn(value); };
-        a.onended = done(resolve);
-        a.onerror = done(reject);
-        a.play().catch(done(reject));
-      });
-      return true;
-    } catch { return false; }
+    // On a weak connection the voice clip may not arrive first time: retry a few
+    // times with backoff. The words stay in the transcript either way.
+    for (let attempt = 1; attempt <= 3 && open; attempt++) {
+      try {
+        const r = await post('/audio/speak', { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) }, { timeoutMs: 30000 });
+        if (!r.audio) { const e = new Error('no audio'); e.status = 0; e.code = 'NETWORK'; throw e; }
+        await new Promise((resolve, reject) => {
+          const a = new Audio(r.audio);
+          currentAudio = a;
+          const done = (fn) => (value) => { if (currentAudio === a) currentAudio = null; fn(value); };
+          a.onended = done(resolve);
+          a.onerror = done(reject);
+          a.play().catch(done(reject));
+        });
+        return true;
+      } catch (e) {
+        if (!open || attempt === 3 || !isTransient(e)) return false;
+        statusEl.textContent = t('call.net.retry', { n: attempt });
+        await wait(Math.min(800 * 2 ** (attempt - 1), 4000));
+      }
+    }
+    return false;
   }
 
   function speakText(text, member) {
-    const clean = cleanSpoken(text);
+    const clean = cleanSpoken(text, spokenCap());
     if (!clean) return Promise.resolve();
     speakChain = speakChain.then(async () => {
       if (!open) return;
@@ -197,12 +257,22 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   async function pollForReply(firstView) {
     let view = firstView;
     await speakNewItems(view);
-    for (let i = 0; i < 240 && open && view?.busy; i++) { // a full council debate can take a few minutes
+    let failures = 0;
+    // A full council debate can take a few minutes. `?rev=` keeps polls tiny on a
+    // weak connection, and failed polls never drop the call: we keep the last
+    // known view and keep trying while the call is open.
+    for (let i = 0; i < 400 && open && view?.busy; i++) {
       await wait(1500);
       const currentTaskId = getTaskId ? getTaskId() : taskId;
       if (!currentTaskId) break;
-      view = await get(`/chats/${currentTaskId}`).catch(() => view);
-      await speakNewItems(view);
+      try {
+        const r = await get(`/chats/${currentTaskId}${view?.rev ? `?rev=${encodeURIComponent(view.rev)}` : ''}`, { timeoutMs: 15000 });
+        failures = 0;
+        if (!r.unchanged) { view = r; await speakNewItems(view); }
+      } catch {
+        failures += 1;
+        if (failures >= 3) statusEl.textContent = t('call.net.retry', { n: failures });
+      }
     }
     return view;
   }
@@ -220,7 +290,30 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     if (councilCall) { for (const m of members) setPanel(m.id, 'thinking'); }
     else if (chair) setPanel(chair.id, 'thinking');
     try {
-      const view = await sendText(finalText);
+      const idNow = () => (getTaskId ? getTaskId() : taskId);
+      // If a reply was lost on a weak connection after the server stored our words,
+      // find our own message in the thread instead of sending it twice.
+      const alreadySent = async () => {
+        const id = idNow();
+        if (!id) return null;
+        try {
+          const v = await get(`/chats/${id}`, { timeoutMs: 15000 });
+          const lastUser = [...(v.items || [])].reverse().find((x) => x.type === 'user');
+          return lastUser && String(lastUser.content || '').trim() === finalText ? v : null;
+        } catch { return null; }
+      };
+      let view = null;
+      try {
+        view = await retryNet(async (attempt) => {
+          if (attempt > 1) { const sent = await alreadySent(); if (sent) return sent; }
+          return sendText(finalText);
+        }, { attempts: 4, timeoutMs: 25000, onRetry: (n) => { statusEl.textContent = t('call.net.retry', { n }); } });
+      } catch (e) {
+        // The council is already working on our words (the answer was lost): carry on to its reply.
+        if (e?.code === 'CHAIR_BUSY' || e?.code === 'MEETING_RUNNING') view = await alreadySent();
+        if (!view) view = await alreadySent();
+        if (!view) throw e;
+      }
       await pollForReply(view);
       statusEl.textContent = t('call.active');
     } catch (e) {
@@ -320,7 +413,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
           r.onerror = reject;
           r.readAsDataURL(blob);
         });
-        const r = await post('/audio/transcribe', { provider: 'cloudflare', model: '@cf/deepgram/nova-3', audio });
+        const r = await retryNet(() => post('/audio/transcribe', { provider: 'cloudflare', model: '@cf/deepgram/nova-3', audio }, { timeoutMs: 30000 }), { attempts: 3, onRetry: (n) => { statusEl.textContent = t('call.net.retry', { n }); } });
         if (r.text) await submitText(r.text);
         else { statusEl.textContent = t('call.error'); if (open && autoListen) scheduleListening(600); }
       } catch (e) {
@@ -365,15 +458,20 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       let interim = ''; let final = '';
       for (const r of e.results) { if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript; }
       if (interim) setDraft(interim);
-      if (final.trim()) { listening = false; paintMic(); submitText(final); }
+      if (final.trim()) { recNetFailures = 0; listening = false; paintMic(); submitText(final); }
     };
     recognition.onerror = (e) => {
       const code = e.error || '';
       listening = false;
       paintMic();
-      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') {
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
         autoListen = false;
-        statusEl.textContent = code === 'network' ? errText(code) : t('call.mic.error');
+        statusEl.textContent = t('call.mic.error');
+      } else if (code === 'network') {
+        // Weak internet: keep trying to listen instead of giving up on the call.
+        recNetFailures += 1;
+        if (recNetFailures >= 5) { autoListen = false; statusEl.textContent = t('call.net.weak'); }
+        else { statusEl.textContent = t('call.net.retry', { n: recNetFailures }); scheduleListening(1200 * recNetFailures); }
       } else {
         statusEl.textContent = code === 'no-speech' || code === 'aborted' || code === 'audio-capture' ? t('call.listening') : errText(code || 'INTERNAL');
         scheduleListening(500);
@@ -382,7 +480,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     recognition.onend = () => {
       listening = false;
       paintMic();
-      if (!busy) { clearDraft(); scheduleListening(300); } // silence ended this turn: listen again
+      if (!busy) { clearDraft(); scheduleListening(recNetFailures ? 1200 * recNetFailures : 300); } // silence ended this turn: listen again
     };
     try { recognition.start(); } catch {
       listening = false;
@@ -426,7 +524,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     transcriptEl,
     h('div.call-text-bar', textInput, sendBtn),
     h('div.call-controls',
-      h('div.controls-left', h('span.call-info', statusEl, timerEl)),
+      h('div.controls-left', h('span.call-info', statusEl, timerEl, netEl)),
       h('div.controls-center', micBtn, textBtn, endBtn)));
 
   function startTimer() {
@@ -443,6 +541,9 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     autoListen = false;
     clearTimeout(restartTimer); restartTimer = null;
     clearInterval(timer);
+    window.removeEventListener('online', onNetChange);
+    window.removeEventListener('offline', onNetChange);
+    navigator.connection?.removeEventListener?.('change', onNetChange);
     stopListening();
     stopStream();
     try { currentAudio?.pause(); } catch { /* nothing playing */ }

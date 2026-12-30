@@ -774,6 +774,20 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
   color: #6b7280;
 }
 
+.call-net {
+  font-size: 0.72rem;
+  color: #10b981;
+  font-family: monospace;
+}
+
+.call-net.weak {
+  color: #f59e0b;
+}
+
+.call-net.off {
+  color: #ef4444;
+}
+
 .controls-center {
   display: flex;
   gap: 12px;
