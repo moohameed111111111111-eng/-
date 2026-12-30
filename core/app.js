@@ -537,6 +537,30 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     };
   });
 
+  // Image generation: binary provider response -> data URL the page can show directly.
+  on('POST', '/images/generate', async ({ body }) => {
+    const { provider, model, prompt, width, height } = body;
+    if (!provider || !model || !prompt) throw new AppError(400, 'MISSING_PARAMS');
+    let result;
+    try { result = await gateway.generateImage({ provider, model, prompt, width, height }); }
+    catch (err) { throw new AppError(err.detail?.http || 502, err.code || 'IMAGE_FAILED', { message: err.detail?.message || '' }); }
+    const raw = result.image;
+    const bytes = raw instanceof Uint8Array ? raw
+      : ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+      : raw instanceof ArrayBuffer ? new Uint8Array(raw)
+      : new TextEncoder().encode(String(raw || ''));
+    let binary = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    return {
+      ok: true,
+      image: `data:${result.contentType || 'image/png'};base64,${btoa(binary)}`,
+      provider,
+      model,
+      latency: result.latency,
+    };
+  });
+
   // Voice call endpoint - transcribe audio, hold debate, return audio responses
   on('POST', '/voice/call', async ({ body }) => {
     const { audio, taskId } = body;
@@ -1117,6 +1141,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   });
 
   // settings and data
+  on('GET', '/settings', () => Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map((k) => [k, getSetting(k)])));
   on('PUT', '/settings', ({ body }) => {
     for (const [k, v] of Object.entries(body)) {
       need(SETTING_RULES[k]?.(v), 'SETTING_INVALID', { key: k });

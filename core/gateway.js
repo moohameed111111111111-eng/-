@@ -1,6 +1,6 @@
 import { CONNECTORS } from './providers/index.js';
 import {
-  PROVIDERS, PolicyError, SEARCH_ID, assertRequestAllowed, dayKey, limitsFor, nextReset, scopeKey,
+  CLOUDFLARE_IMAGE_MODELS, PROVIDERS, PolicyError, SEARCH_ID, assertRequestAllowed, dayKey, limitsFor, nextReset, scopeKey,
 } from './policy.js';
 import { estimateTokens, parseJson, redact, sleep, uid } from './util.js';
 
@@ -123,7 +123,8 @@ export class Gateway {
     if (!row.enabled) return 'PROVIDER_DISABLED';
     if (p.billingAckRequired && !row.no_billing_ack_at) return 'BILLING_ACK_REQUIRED';
     if (this.relayPending(providerId)) return 'RELAY_ACK_REQUIRED';
-    if (p.kind !== 'search' && !this.modelIsFree(providerId, model)) return 'MODEL_NOT_FREE';
+    if (p.kind !== 'search' && !this.modelIsFree(providerId, model)
+      && !(providerId === 'cloudflare' && CLOUDFLARE_IMAGE_MODELS.includes(model))) return 'MODEL_NOT_FREE'; // image models are whitelisted in policy, not in the chat catalogue
     const c = this.circuit(`${providerId}|*`) || this.circuit(scopeKey(providerId, model));
     if (c) return c.code;
     if (this.quota(providerId, model).remaining === 0) return p.quotaWindow === 'month' ? 'QUOTA_MONTH' : 'QUOTA_DAY';
