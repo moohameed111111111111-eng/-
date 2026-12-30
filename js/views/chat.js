@@ -179,6 +179,7 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   }
 
 
+  const choose = (k) => { how = k; if (key === 'new') newWay = k; paint(); updateAttachVisibility(); box.placeholder = t(`way.${k}.ph`); };
   function paint() {
     box.placeholder = alone() ? t('way.ai.ph', { who: ai.name }) : t(`way.${how}.ph`);
   }
