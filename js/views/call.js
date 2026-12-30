@@ -1,7 +1,9 @@
 // Voice call inside a conversation: speak, the whole council answers in the same chat,
 // and every member's reply is spoken back in that member's own server-side Aura voice.
-// Replies are never spoken with the browser voice. Microphone input uses browser speech
-// recognition when available, otherwise recorded audio is transcribed by the server.
+// Replies are never spoken with the browser voice. The microphone listens hands-free: it
+// starts on its own, pauses while the council replies, then listens again all by itself.
+// Input uses browser speech recognition when available, otherwise recorded audio (with
+// automatic silence detection) is transcribed by the server.
 import { avatar, errText, h, icon, nameOf } from '../ui.js';
 import { get, post } from '../api.js';
 import { lang, t } from '../i18n.js';
@@ -24,6 +26,14 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   let timer = null;
   let startedAt = null;
   let speakChain = Promise.resolve();
+  let autoListen = true; // hands-free: keep listening between turns until muted or ended
+  let micReady = false; // the one-time browser speech-recognition permission probe
+  let listenStartFailures = 0;
+  let startingListen = false;
+  let restartTimer = null;
+  let discardNextRecording = false;
+  let recorderMonitor = null;
+  let recorderAudioCtx = null;
   const knownIds = new Set();
   function rememberView(view) {
     for (const item of view?.items || []) {
@@ -201,6 +211,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     const finalText = String(text || '').trim();
     if (!finalText || busy || !open) return;
     busy = true;
+    stopListening();
     clearDraft();
     addLine(t('ch.label'), finalText, true);
     statusEl.textContent = t('call.processing');
@@ -218,9 +229,65 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       statusEl.textContent = errText(e);
     } finally {
       busy = false;
-      micBtn.disabled = false;
-      micBtn.classList.toggle('active', false);
+      paintMic();
+      if (open && autoListen) scheduleListening(250); // listen again for the next turn
     }
+  }
+
+  function cleanupRecorderMonitor() {
+    if (recorderMonitor) { clearInterval(recorderMonitor); recorderMonitor = null; }
+    if (recorderAudioCtx) { try { recorderAudioCtx.close().catch(() => {}); } catch { /* already closed */ } recorderAudioCtx = null; }
+  }
+
+  function paintMic() {
+    micBtn.classList.toggle('active', listening);
+    micBtn.disabled = busy && !listening;
+    const label = listening ? t('call.mic.mute') : t('call.mic');
+    micBtn.title = label;
+    micBtn.setAttribute('aria-label', label);
+  }
+
+  function scheduleListening(delay = 300) {
+    clearTimeout(restartTimer);
+    if (!open || !autoListen || busy || listening) return;
+    restartTimer = setTimeout(() => { restartTimer = null; void startListening(); }, delay);
+  }
+
+  function stopListening() {
+    clearTimeout(restartTimer); restartTimer = null;
+    discardNextRecording = true;
+    cleanupRecorderMonitor();
+    if (recognition) { const r = recognition; recognition = null; try { r.stop(); } catch { /* already stopped */ } }
+    else if (recorder?.state === 'recording') { try { recorder.stop(); } catch { /* already stopped */ } }
+    listening = false;
+    clearDraft();
+    paintMic();
+  }
+
+  async function startListening() {
+    if (!open || busy || listening || startingListen) return;
+    startingListen = true;
+    try {
+      // Ask for the microphone first so permission errors are clear, then prefer the
+      // browser recogniser (it needs the same permission in Chrome).
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
+      if (window.SpeechRecognition || window.webkitSpeechRecognition) {
+        if (!micReady) {
+          const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+          probe.getTracks().forEach((tr) => tr.stop());
+          micReady = true;
+        }
+        if (!open || busy || !autoListen) return;
+        listenWithRecognition();
+      } else {
+        await listenWithRecorder();
+      }
+    } catch (e) {
+      console.error('Mic failed:', e);
+      if (e?.name === 'NotAllowedError' || e?.message === 'unsupported') autoListen = false;
+      statusEl.textContent = e?.name === 'NotAllowedError' ? t('call.mic.error') : (e?.message === 'unsupported' ? t('call.unsupported') : errText(e));
+      paintMic();
+    } finally { startingListen = false; }
   }
 
   function stopStream() {
@@ -233,13 +300,17 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((m) => window.MediaRecorder?.isTypeSupported?.(m));
     recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     chunks = [];
+    discardNextRecording = false;
     recorder.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
     recorder.onstop = async () => {
       const rec = recorder; recorder = null;
+      cleanupRecorderMonitor();
       stopStream();
       listening = false;
-      micBtn.classList.remove('active');
-      if (!open || !chunks.length) return;
+      paintMic();
+      const discard = discardNextRecording; discardNextRecording = false;
+      if (discard) return;
+      if (!open || !chunks.length) { if (open && autoListen) scheduleListening(300); return; }
       statusEl.textContent = t('call.processing');
       try {
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
@@ -251,16 +322,37 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
         });
         const r = await post('/audio/transcribe', { provider: 'cloudflare', model: '@cf/deepgram/nova-3', audio });
         if (r.text) await submitText(r.text);
-        else statusEl.textContent = t('call.error');
+        else { statusEl.textContent = t('call.error'); if (open && autoListen) scheduleListening(600); }
       } catch (e) {
         console.error('Transcription failed:', e);
         statusEl.textContent = errText(e);
+        if (open && autoListen) scheduleListening(1000);
       }
     };
     recorder.start();
     listening = true;
-    micBtn.classList.add('active');
+    paintMic();
     statusEl.textContent = t('call.listening');
+    // Hands-free stop: end the take after a short silence (or a hard cap), no button needed.
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) {
+        recorderAudioCtx = new Ctx();
+        const source = recorderAudioCtx.createMediaStreamSource(stream);
+        const analyser = recorderAudioCtx.createAnalyser(); analyser.fftSize = 512;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const started = Date.now(); let lastLoud = started; let heard = false;
+        recorderMonitor = setInterval(() => {
+          if (recorder?.state !== 'recording') { cleanupRecorderMonitor(); return; }
+          analyser.getByteTimeDomainData(data);
+          let sum = 0; for (const v of data) { const n = (v - 128) / 128; sum += n * n; }
+          const now = Date.now();
+          if (Math.sqrt(sum / data.length) > 0.025) { heard = true; lastLoud = now; }
+          if ((heard && now - lastLoud > 1200) || now - started > 25000) { try { recorder.stop(); } catch { /* already stopped */ } }
+        }, 120);
+      }
+    } catch { /* without level monitoring the take stops from the mic button */ }
   }
 
   function listenWithRecognition() {
@@ -273,44 +365,49 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       let interim = ''; let final = '';
       for (const r of e.results) { if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript; }
       if (interim) setDraft(interim);
-      if (final.trim()) { listening = false; micBtn.classList.remove('active'); submitText(final); }
+      if (final.trim()) { listening = false; paintMic(); submitText(final); }
     };
     recognition.onerror = (e) => {
+      const code = e.error || '';
       listening = false;
-      micBtn.classList.remove('active');
-      statusEl.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? t('call.mic.error') : errText(e.error || 'INTERNAL');
+      paintMic();
+      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') {
+        autoListen = false;
+        statusEl.textContent = code === 'network' ? errText(code) : t('call.mic.error');
+      } else {
+        statusEl.textContent = code === 'no-speech' || code === 'aborted' || code === 'audio-capture' ? t('call.listening') : errText(code || 'INTERNAL');
+        scheduleListening(500);
+      }
     };
-    recognition.onend = () => { if (listening) { listening = false; micBtn.classList.remove('active'); clearDraft(); } };
-    recognition.start();
+    recognition.onend = () => {
+      listening = false;
+      paintMic();
+      if (!busy) { clearDraft(); scheduleListening(300); } // silence ended this turn: listen again
+    };
+    try { recognition.start(); } catch {
+      listening = false;
+      paintMic();
+      listenStartFailures += 1;
+      if (listenStartFailures >= 3) { autoListen = false; statusEl.textContent = t('call.mic.error'); }
+      else scheduleListening(600);
+      return;
+    }
+    listenStartFailures = 0;
     listening = true;
-    micBtn.classList.add('active');
+    paintMic();
     statusEl.textContent = t('call.listening');
   }
 
   async function toggleMic() {
-    if (busy) return;
-    if (listening) {
-      if (recognition) recognition.stop();
-      else if (recorder?.state === 'recording') recorder.stop();
-      listening = false;
-      micBtn.classList.remove('active');
+    if (busy && !listening) return;
+    if (listening || recognition || recorder?.state === 'recording') {
+      autoListen = false;
+      stopListening();
+      statusEl.textContent = t('call.active');
       return;
     }
-    try {
-      // Ask for the microphone first so permission errors are clear, then prefer the
-      // browser recogniser (it needs the same permission in Chrome).
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
-      if (window.SpeechRecognition || window.webkitSpeechRecognition) {
-        const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
-        probe.getTracks().forEach((tr) => tr.stop());
-        listenWithRecognition();
-      } else {
-        await listenWithRecorder();
-      }
-    } catch (e) {
-      console.error('Mic failed:', e);
-      statusEl.textContent = e?.name === 'NotAllowedError' ? t('call.mic.error') : (e?.message === 'unsupported' ? t('call.unsupported') : errText(e));
-    }
+    autoListen = true;
+    await startListening();
   }
 
   const textInput = h('textarea.call-text-input', {
@@ -343,9 +440,10 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   function endCall() {
     if (!open) return;
     open = false;
+    autoListen = false;
+    clearTimeout(restartTimer); restartTimer = null;
     clearInterval(timer);
-    try { recognition?.stop(); } catch { /* already stopped */ }
-    try { if (recorder?.state === 'recording') recorder.stop(); } catch { /* already stopped */ }
+    stopListening();
     stopStream();
     try { currentAudio?.pause(); } catch { /* nothing playing */ }
     currentAudio = null;
@@ -357,6 +455,8 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     if (!startedAt) startTimer();
     statusEl.textContent = t('call.active');
     resetPanels();
+    autoListen = true;
+    void startListening(); // hands-free: the call starts listening straight away
   }
 
   return { el, start, close: endCall };
