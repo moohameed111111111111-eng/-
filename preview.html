@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preview</title>
+</head>
+<body>
+<script>
+// Receives the text of one file from the council page and shows it. This page runs in an isolated frame
+// (sandbox without same-origin): its scripts cannot read the council's data, keys or storage.
+window.addEventListener('message', function (e) {
+  if (e.source !== window.parent || !e.data || typeof e.data.html !== 'string') return;
+  document.open();
+  document.write(e.data.html);
+  document.close();
+});
+window.parent.postMessage({ ready: true }, '*');
+</script>
+</body>
+</html>

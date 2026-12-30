@@ -1,0 +1,210 @@
+import { PROVIDERS } from './policy.js';
+import { NORMALISE, extractJson } from './parse.js';
+import { REASK } from './prompts.js';
+import { CONTINUE, answerPrompt, chairPrompt } from './work-prompts.js';
+import { asksForFile } from './files.js';
+import { CUT, KEEP_SHORT_TEXT, join, stripThinking } from './engine.js';
+import { openingText, transcript } from './talk.js';
+import { AppError, clean, modelName, parseJson, sleep, uid } from './util.js';
+
+// The conversation between the user and the chair. Every line is stored; a chair line exists only if a provider
+// call produced it. The plan in force is the newest one, and nothing runs until the user starts it.
+// The chair answers in one of two ways: 'task' leads to a plan for the council, 'chat' is the chair's own direct reply.
+export class Chair {
+  constructor({ db, gateway, now = Date.now, getSetting, wait = sleep, onError = () => {} }) {
+    Object.assign(this, { db, gateway, now, getSetting, wait, onError });
+    this.running = new Map(); // taskId -> { controller, done, member, until }
+  }
+
+  touch(taskId) { this.db.run('UPDATE briefs SET rev = rev + 1, updated_at = ? WHERE task_id = ?', [this.now(), taskId]); }
+
+  messages(taskId) {
+    return this.db.all('SELECT * FROM brief_messages WHERE task_id = ? ORDER BY created_at, rowid', [taskId]).map((m) => ({ ...m, plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []) }));
+  }
+
+  // Everyone who may answer now, the chair first. Another member speaks only if the chair cannot, and is named.
+  // A model the user picked for the conversation answers under its own name, and nothing takes its place.
+  #speakers(task, how) {
+    if (how === 'chat' && task.ai) {
+      const i = task.ai.indexOf('|'); const provider_id = task.ai.slice(0, i); const model = task.ai.slice(i + 1);
+      const name = this.db.get('SELECT label FROM models WHERE provider_id = ? AND model_id = ?', [provider_id, model])?.label;
+      const blocked = this.gateway.blocker(provider_id, model);
+      if (blocked) throw new AppError(409, blocked);
+      return [{ id: null, role_key: 'ai', is_chair: 0, name_ar: modelName(name, model), name_en: modelName(name, model), persona: '', provider_id, model }];
+    }
+    return this.db.all('SELECT * FROM members WHERE enabled = 1 ORDER BY is_chair DESC, seat').filter((m) => !this.gateway.blocker(m.provider_id, m.model));
+  }
+
+  // Stores what the user said. Without new text it returns the last message if that one still waits for an answer.
+  record(task, text, kind, attachments = []) {
+    // Always embed file contents in the message text so the AI can see them
+    const fileEmbed = attachments.length ? '\n\n' + attachments.map((f) => `[File: ${f.name}]\n${f.content}`).join('\n\n') : '';
+    const said = clean(text + fileEmbed, 100000);
+    const t = this.now();
+    // Check if the attachments column exists (for backward compatibility with older databases)
+    const hasAttachments = this.db.all("PRAGMA table_info(brief_messages)").some((col) => col.name === 'attachments');
+    return this.db.tx(() => {
+      if (!this.db.get('SELECT task_id FROM briefs WHERE task_id = ?', [task.id])) this.db.run('INSERT INTO briefs (task_id, mode, created_at, updated_at) VALUES (?,?,?,?)', [task.id, 'live', t, t]);
+      this.db.run('UPDATE briefs SET error = NULL WHERE task_id = ?', [task.id]);
+      this.db.run('UPDATE tasks SET kind = ?, updated_at = ? WHERE id = ?', [kind, t, task.id]);
+      let last = this.messages(task.id).at(-1);
+      const add = (content, at, att = []) => {
+        last = { id: uid('msg'), author: 'user' };
+        if (hasAttachments) {
+          this.db.run(`INSERT INTO brief_messages (id, task_id, author, source, content, attachments, created_at) VALUES (?,?, 'user', 'user', ?,?,?)`, [last.id, task.id, content, JSON.stringify(att), at]);
+        } else {
+          this.db.run(`INSERT INTO brief_messages (id, task_id, author, source, content, created_at) VALUES (?,?, 'user', 'user', ?,?)`, [last.id, task.id, content, at]);
+        }
+      };
+      if (!last) add(openingText(task), task.created_at); // the task as the user wrote it opens the conversation
+      if (said || attachments.length) add(said, t, attachments);
+      this.touch(task.id);
+      return last.author === 'user' ? last.id : null;
+    });
+  }
+
+  send(task, { text, how = 'task', attachments = [] }) {
+    if (this.running.has(task.id)) throw new AppError(409, 'CHAIR_BUSY');
+    if (!clean(text, 10) && !attachments.length && this.messages(task.id).at(-1)?.author === 'chair') throw new AppError(400, 'TEXT_REQUIRED');
+    const ready = this.#speakers(task, how).length; const needed = how === 'chat' ? 1 : 2;
+    if (ready < needed) throw new AppError(409, 'NOT_ENOUGH_CONNECTED', { ready, needed });
+    this.record(task, text, how, attachments);
+    const controller = new AbortController();
+    const state = { controller, member: null, ai: null, until: null, done: null };
+    this.running.set(task.id, state);
+    state.done = this.#reply(task, state, how)
+      .catch((err) => {
+        if (!err.code) this.onError(err);
+        this.db.run('UPDATE briefs SET error = ? WHERE task_id = ?', [err.code || 'INTERNAL', task.id]);
+      })
+      .finally(() => { this.running.delete(task.id); this.touch(task.id); });
+  }
+
+  stop(taskId) { this.running.get(taskId)?.controller.abort(); }
+
+  async #reply(task, state, how) {
+    const { signal } = state.controller;
+    const lang = task.language;
+    const members = this.db.all('SELECT * FROM members WHERE enabled = 1 ORDER BY seat');
+    const messages = this.messages(task.id);
+    // Some price lists are read only on first use. Until then their members look absent and would be given no work.
+    for (const id of new Set(members.map((m) => m.provider_id))) if (this.gateway.row(id)?.key_cipher) await this.gateway.ensureFreshCatalogue(id).catch(() => {});
+    if (how === 'chat' && task.ai) await this.gateway.ensureFreshCatalogue(task.ai.split('|')[0]).catch(() => {});
+    let last = null;
+    for (const m of this.#speakers(task, how)) {
+      Object.assign(state, { member: m.id, ai: m.role_key === 'ai' ? m.name_en : null, until: null });
+      this.touch(task.id);
+      try {
+        const p = PROVIDERS[m.provider_id];
+        const today = new Date(this.now()).toISOString().slice(0, 10);
+        const ask = (prompt, user, json) => this.gateway.generate({
+          provider: m.provider_id, model: m.model, system: prompt.system, user, json, maxTokens: Math.min(p.maxOutputTokens, this.gateway.outputCap(m.provider_id, m.model)),
+          purpose: how === 'chat' ? 'chair:answer' : 'chair:talk', memberId: m.id, signal, onWait: (until) => { state.until = until; this.touch(task.id); },
+        });
+        if (how === 'chat') {
+          const prompt = answerPrompt({ task, lang, today, chair: m, members, messages: transcript(this.db, task, lang), alone: m.role_key === 'ai' }, p.maxInputTokens);
+          // A file must be whole, so its reply is not asked to be short; the output cap and the continuation still apply.
+          const cap = this.gateway.outputCap(m.provider_id, m.model);
+          const last = [...transcript(this.db, task, lang)].reverse().find((x) => x.author === 'user');
+          const wantsFile = asksForFile(last?.content);
+          const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, wantsFile ? cap : p.maxOutputTokens);
+          this.#store(task.id, m, { message: out.text, plan: null }, out);
+          return;
+        }
+        const run = this.db.get(`SELECT w.content FROM work_replies w JOIN meetings x ON x.id = w.meeting_id WHERE x.task_id = ? AND x.status = 'completed' AND w.kind = 'result' AND w.status = 'ok' ORDER BY w.created_at DESC, w.rowid DESC LIMIT 1`, [task.id]);
+        const plan = messages.filter((x) => x.plan).at(-1)?.plan;
+        // Only members who can work now are offered to the chair, so no part goes to an empty seat.
+        const able = members.filter((x) => !this.gateway.blocker(x.provider_id, x.model));
+        const ableRoles = able.map((x) => x.role_key);
+        const prompt = chairPrompt({ task, lang, today, chair: m, members: able, messages: transcript(this.db, task, lang, { results: false }), plan, result: run?.content }, p.maxInputTokens);
+        const call = (user) => ask(prompt, user);
+        let out = await call(prompt.user);
+        let data = NORMALISE.brief(extractJson(out.text) || {}, { roles: ableRoles });
+        if (!data) {
+          out = await call(prompt.user + REASK[lang]);
+          data = NORMALISE.brief(extractJson(out.text) || {}, { roles: ableRoles });
+        }
+        // Plain words are still a real answer. Broken JSON is not something to show the user.
+        if (!data && !/^\s*[{[`]/.test(out.text)) data = { message: clean(out.text, 3000), plan: null };
+        if (!data) throw Object.assign(new Error('UNREADABLE'), { code: 'UNREADABLE' });
+        this.#store(task.id, m, data, out);
+        // Execute actions if the plan includes them (generate images, search web, etc.)
+        if (data.plan?.actions?.length) {
+          data.plan.actionResults = await this.#executeActions(task.id, data.plan.actions, signal);
+        }
+        return;
+      } catch (err) {
+        if (signal.aborted || err.code === 'ABORTED') throw Object.assign(new Error('STOPPED_BY_USER'), { code: 'STOPPED_BY_USER' });
+        if (!err.code) throw err;
+        last = err;
+      }
+    }
+    throw last || Object.assign(new Error('NOT_ENOUGH_CONNECTED'), { code: 'NOT_ENOUGH_CONNECTED' });
+  }
+
+  // Plain text, as long as the question needs. A reply cut by the length limit is continued once.
+  async #answer(call, prompt, lang, cap, full) {
+    const user = cap < full ? prompt + KEEP_SHORT_TEXT[lang](Math.round(cap * 0.35 / 10) * 10) : prompt;
+    const out = await call(user);
+    let text = stripThinking(out.text); let { tokensOut, latency } = out;
+    if (text && CUT.test(out.finish || '')) {
+      try {
+        const next = await call(user + CONTINUE[lang](text.slice(-500)));
+        text = join(text, stripThinking(next.text)); tokensOut = (tokensOut || 0) + (next.tokensOut || 0); latency += next.latency;
+      } catch (err) { if (err.code === 'ABORTED') throw err; /* keep the real text received so far */ }
+    }
+    if (!text) throw Object.assign(new Error('EMPTY'), { code: 'EMPTY' });
+    return { ...out, text: clean(text, 40000), tokensOut, latency };
+  }
+
+  #store(taskId, m, data, out) {
+    if (!this.db.get('SELECT id FROM tasks WHERE id = ?', [taskId])) return; // deleted while the chair was writing
+    this.db.run(
+      `INSERT INTO brief_messages (id, task_id, author, source, content, plan, member_id, role_key, name_ar, name_en, is_chair, provider_id, model, model_reported, provider_response_id, call_log_id, tokens_in, tokens_out, latency_ms, created_at)
+       VALUES (?,?, 'chair', 'live', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [uid('msg'), taskId, data.message, data.plan ? JSON.stringify(data.plan) : null, m.id, m.role_key, m.name_ar, m.name_en, m.is_chair,
+        out.provider, out.model, out.modelReported ?? null, out.responseId ?? null, out.logId ?? null, out.tokensIn ?? null, out.tokensOut ?? null, out.latency ?? null, this.now()],
+    );
+  }
+
+  // Execute actions requested by the chair (generate images, search web, etc.)
+  async #executeActions(taskId, actions, signal) {
+    const results = [];
+    for (const action of actions || []) {
+      try {
+        let result;
+        if (action.type === 'generate_image') {
+          // Use Cloudflare FLUX model for image generation
+          result = await this.gateway.generateImage({
+            provider: 'cloudflare',
+            model: '@cf/black-forest-labs/flux-2-klein-9b',
+            prompt: action.prompt,
+            width: 1024,
+            height: 1024,
+            signal,
+          });
+          results.push({ ...action, result: { type: 'image', data: result.image, contentType: result.contentType } });
+        } else if (action.type === 'search_web') {
+          // Use Tavily for web search
+          result = await this.gateway.search({
+            provider: 'tavily',
+            model: 'tavily-search',
+            query: action.prompt,
+            maxResults: 5,
+            signal,
+          });
+          results.push({ ...action, result: { type: 'search', data: result.results } });
+        } else if (action.type === 'analyze_image') {
+          // For now, skip image analysis as it requires an image input
+          // This would need to be handled when the user uploads an image
+          results.push({ ...action, result: { type: 'error', message: 'Image analysis requires an uploaded image' } });
+        }
+        this.touch(taskId);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        results.push({ ...action, result: { type: 'error', message: err.message || 'Action failed' } });
+      }
+    }
+    return results;
+  }
+}
