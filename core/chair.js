@@ -41,7 +41,7 @@ export class Chair {
     // A missing text must stay empty: `undefined + ''` would become the literal word "undefined".
     const rawText = typeof text === 'string' ? text : '';
     const safeAttachments = Array.isArray(attachments) ? attachments : [];
-    const fileEmbed = safeAttachments.length ? '\n\n' + safeAttachments.map((f) => `[File: ${f.name}]\n${f.content ?? ''}`).join('\n\n') : '';
+    const fileEmbed = safeAttachments.length ? '\n\n' + safeAttachments.map((f) => String(f.type || '').startsWith('image/') ? `[Image: ${f.name}]` : `[File: ${f.name}]\n${f.content ?? ''}`).join('\n\n') : '';
     const justText = clean(rawText, 100000);
     const said = clean(rawText + fileEmbed, 100000);
     const t = this.now();

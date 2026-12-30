@@ -14,7 +14,7 @@ function chatMarkdown(v) {
       lines.push(`## 👤 ${t('ch.label')}`, '', m.content);
       if (m.attachments?.length) {
         lines.push('', `_${m.attachments.length} ${t('ch.attach')}_`);
-        for (const f of m.attachments) lines.push(`- 📎 ${f.name}`);
+        for (const f of m.attachments) lines.push(`- 📎 ${f.name}${isImageFile(f) ? ' (image)' : ''}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`);
       }
       lines.push('');
     }
@@ -35,6 +35,21 @@ const WAYS = { chat: 'message', work: 'chair' };
 const drafts = new Map(); // what was typed but not sent, per conversation
 let newWay = 'chat'; let newAi = null;
 const mouse = () => matchMedia('(pointer: fine)').matches;
+
+// Uploaded files: images (up to 5 MB) are shown as pictures; other files (up to 2 MB)
+// are shown by name, type and size. At most 5 files per message.
+const FILE_MAX_COUNT = 5;
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const TEXT_MAX_BYTES = 2 * 1024 * 1024;
+const isImageFile = (f) => String(f?.type || '').startsWith('image/');
+const fmtSize = (bytes) => {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+};
+const fileKind = (f) => (String(f?.type || '').split('/')[1] || '').toUpperCase();
+const readAsDataUrl = (file) => new Promise((resolve, reject) => { const r = new FileReader(); r.onloadend = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
@@ -61,15 +76,18 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   const stopButton = h('button.send.halt', { type: 'button', hidden: true, 'aria-label': t('ch.stop'), title: t('ch.stop'), onclick: act(() => stop()) }, icon('stop'));
   
   // File attachment for work mode
-  const fileInput = h('input', { type: 'file', accept: '.txt,.md,.csv,.json,.xml,.html,.css,.js,.py,.java,.c,.cpp,.go,.rs,.php,.rb,.sql,.sh,.yml,.yaml,.ini,.tsv', multiple: true, hidden: true, onchange: async () => {
+  const fileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,.txt,.md,.csv,.json,.xml,.html,.css,.js,.py,.java,.c,.cpp,.go,.rs,.php,.rb,.sql,.sh,.yml,.yaml,.ini,.tsv', multiple: true, hidden: true, onchange: async () => {
     const files = Array.from(fileInput.files || []);
-    for (const file of files) {
-      if (file.size > 2000000) { fail(t('ch.file.big')); return; }
-      if (attachments.length >= 5) { fail(t('ch.file.max')); return; }
-      const content = await file.text();
-      attachments.push({ name: file.name, content, type: file.type });
-    }
     fileInput.value = '';
+    for (const file of files) {
+      if (attachments.length >= FILE_MAX_COUNT) { fail(t('ch.file.max')); break; }
+      const image = file.type.startsWith('image/');
+      if (file.size > (image ? IMAGE_MAX_BYTES : TEXT_MAX_BYTES)) { fail(t(image ? 'ch.file.imgbig' : 'ch.file.big')); continue; }
+      try {
+        const content = image ? await readAsDataUrl(file) : await file.text();
+        attachments.push({ name: file.name, content, type: file.type || (image ? 'image/png' : 'text/plain'), size: file.size });
+      } catch { fail(t('call.error')); }
+    }
     paintAttachments();
   }});
   const attachButton = h('button.attach-btn', { type: 'button', 'aria-label': t('ch.attach'), title: t('ch.attach'), onclick: () => fileInput.click() }, icon('plus'));
@@ -101,7 +119,10 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   
   const attachList = h('div.attach-list');
   const paintAttachments = () => {
-    attachList.replaceChildren(...attachments.map((f, i) => h('span.attach-item', h('span', f.name), h('button', { type: 'button', onclick: () => { attachments.splice(i, 1); paintAttachments(); } }, '×'))));
+    attachList.replaceChildren(...attachments.map((f, i) => h('span.attach-item',
+      isImageFile(f) ? h('img.attach-thumb', { src: f.content, alt: f.name }) : null,
+      h('span.attach-meta', h('span.attach-name', f.name), h('span.attach-sub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)),
+      h('button', { type: 'button', onclick: () => { attachments.splice(i, 1); paintAttachments(); } }, '×'))));
     attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
   };
   const updateAttachVisibility = () => {
@@ -318,7 +339,9 @@ export default async function chat({ id, every, refreshSide, query }) {
     // A plan's button depends on what came after it, so that message is built again when this changes.
     const key = m.plan ? `${m.id} ${m.run?.status} ${!!v.busy} ${v.items.filter((x) => x.plan).at(-1)?.id === m.id}` : m.id;
     const timeEl = m.created_at ? h('span.msg-time', fmt.time(m.created_at)) : null;
-    if (nodes.get(m.id)?.key !== key) nodes.set(m.id, { key, el: m.type === 'user' ? h('div.mine', { dir: 'auto' }, h('p', m.content), m.attachments?.length ? h('div.mine-files', m.attachments.map((f) => h('span.mine-file', '📎 ', f.name))) : null, timeEl) : chairSays(m) });
+    if (nodes.get(m.id)?.key !== key) nodes.set(m.id, { key, el: m.type === 'user' ? h('div.mine', { dir: 'auto' }, h('p', m.content), m.attachments?.length ? h('div.mine-files', m.attachments.map((f) => isImageFile(f)
+          ? h('figure.mine-img', h('img.mine-thumb', { src: f.content, alt: f.name, loading: 'lazy' }), h('figcaption', `${f.name}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`))
+          : h('span.mine-file', '📎 ', h('span.mine-fname', f.name), h('span.mine-fsub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)))) : null, timeEl) : chairSays(m) });
     return nodes.get(m.id).el;
   }
 
