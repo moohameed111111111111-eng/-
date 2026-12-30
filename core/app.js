@@ -535,6 +535,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       model,
       latency: result.latency,
     };
+  });
 
   // Voice call endpoint - transcribe audio, hold debate, return audio responses
   on('POST', '/voice/call', async ({ body }) => {
