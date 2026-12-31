@@ -36,11 +36,8 @@ const drafts = new Map(); // what was typed but not sent, per conversation
 let newWay = 'chat'; let newAi = null;
 const mouse = () => matchMedia('(pointer: fine)').matches;
 
-// Uploaded files: images (up to 25 MB) are shown as pictures; other files (up to 10 MB)
-// are shown by name, type and size. At most 5 files per message.
-const FILE_MAX_COUNT = 5;
-const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
-const TEXT_MAX_BYTES = 10 * 1024 * 1024;
+// Uploaded files have no size or count limit: images are shown as pictures,
+// other files by name, type and size.
 const isImageFile = (f) => String(f?.type || '').startsWith('image/');
 const fmtSize = (bytes) => {
   const n = Number(bytes) || 0;
@@ -80,9 +77,7 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     const files = Array.from(fileInput.files || []);
     fileInput.value = '';
     for (const file of files) {
-      if (attachments.length >= FILE_MAX_COUNT) { fail(t('ch.file.max')); break; }
       const image = file.type.startsWith('image/');
-      if (file.size > (image ? IMAGE_MAX_BYTES : TEXT_MAX_BYTES)) { fail(t(image ? 'ch.file.imgbig' : 'ch.file.big')); continue; }
       try {
         const content = image ? await readAsDataUrl(file) : await file.text();
         attachments.push({ name: file.name, content, type: file.type || (image ? 'image/png' : 'text/plain'), size: file.size });

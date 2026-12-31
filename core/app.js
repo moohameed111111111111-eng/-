@@ -12,19 +12,13 @@ export const APP_VERSION = '2.0.0';
 
 const SESSION_TOKENS = 15000; // for each member in a full session: real ones used 33,000 to 125,000 for four members
 
-// Uploaded attachments: images are kept as data URLs for display but never embedded
-// as text into prompts; text files are embedded. Limits are enforced here on the
-// server too, so an oversized file is rejected instead of being silently truncated.
-const ATTACH_MAX_FILES = 5;
-const ATTACH_TEXT_CAP = 10500000; // characters of text content per file (~10 MB)
-const ATTACH_IMAGE_CAP = 35000000; // characters of data URL per image (~25 MB binary)
+// Uploaded attachments have no size or count limit. Images are kept as data URLs
+// for display but never embedded as text into prompts; text files are embedded.
 function attachOf(f) {
   const type = String(f?.type || 'text/plain').slice(0, 80);
-  const cap = type.startsWith('image/') ? ATTACH_IMAGE_CAP : ATTACH_TEXT_CAP;
   const content = typeof f?.content === 'string' ? f.content : '';
-  if (content.length > cap) throw new AppError(400, 'FILE_TOO_BIG');
   const size = Math.floor(Number(f?.size) || 0);
-  return { name: clean(f?.name, 200), content: clean(content, cap), type, size: size > 0 ? Math.min(size, cap) : 0 };
+  return { name: clean(f?.name, 200), content: clean(content, 2000000000), type, size: size > 0 ? size : 0 };
 }
 const DEFAULT_SETTINGS = { language: 'ar', theme: 'dark' };
 const SETTING_RULES = {
@@ -356,7 +350,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     return q.rev && String(v.rev) === q.rev ? { unchanged: true, rev: v.rev } : v;
   });
   on('POST', '/tasks/:id/chair', ({ p, body }) => {
-    const attachments = Array.isArray(body.attachments) ? body.attachments.map(attachOf).filter((f) => f.name && f.content).slice(0, ATTACH_MAX_FILES) : [];
+    const attachments = Array.isArray(body.attachments) ? body.attachments.map(attachOf).filter((f) => f.name && f.content) : [];
     chair.send(must(db.get('SELECT * FROM tasks WHERE id = ?', [p.id])), { text: body.text, attachments });
     return chairView(p.id); // the reply arrives later; the page watches rev
   });
@@ -407,7 +401,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       if (ai !== null) { const [p, ...m] = String(ai).split('|'); need(CHAT_IDS.includes(p) && gateway.modelIsFree(p, m.join('|')), 'MODEL_NOT_FREE'); }
       db.run('UPDATE tasks SET ai = ? WHERE id = ?', [ai, id]); task = { ...task, ai };
     }
-    const safeAttachments = Array.isArray(attachments) ? attachments.map(attachOf).filter((f) => f.name && f.content).slice(0, ATTACH_MAX_FILES) : [];
+    const safeAttachments = Array.isArray(attachments) ? attachments.map(attachOf).filter((f) => f.name && f.content) : [];
     if (how !== 'debate') { chair.send(task, { text, how, attachments: safeAttachments }); return chatView(id); }
     engine.assertCanStart();
     const messageId = db.tx(() => { const m = chair.record(task, text, 'question', safeAttachments); need(m, 'TEXT_REQUIRED'); return m; });
