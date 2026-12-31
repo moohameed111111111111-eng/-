@@ -1,4 +1,4 @@
-import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
+import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, hostOf, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
 import { t } from '../i18n.js';
@@ -327,6 +327,8 @@ export default async function chat({ id, every, refreshSide, query }) {
   function chairSays(m) {
     return h('article.speech', { class: `s-${m.role_key}`, ...dirOf(v.language) }, h('span.who', avatar(m)),
       h('div', by(m, h('span', h('b', said(nameOf(m))))), rich(m.content),
+        m.browsed?.length ? h('div.browsed', h('p.muted.small', icon('globe'), ' ', t('ch.browsed')),
+          h('div.row', m.browsed.map((x) => link(`#/browser?url=${encodeURIComponent(x.url)}`, h('bdi', x.failed ? `${hostOf(x.url)} · ${t('br.failedOpen')}` : (x.title || hostOf(x.url))))))) : null,
         m.plan ? planCard(m) : h('footer.tools', copyButton(() => m.content))));
   }
 

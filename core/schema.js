@@ -301,6 +301,10 @@ export const MIGRATIONS = [
       PRIMARY KEY (session_id, member_id, speak_order)
     )`,
   ],
+  // 1.9.0: pages the council browser opened for a reply (shown as sources in chat and in the browser view).
+  [
+    `ALTER TABLE brief_messages ADD COLUMN browsed TEXT DEFAULT '[]'`,
+  ],
 ];
 
 export function migrate(db) {

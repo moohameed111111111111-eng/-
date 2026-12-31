@@ -20,7 +20,7 @@ export class Chair {
   touch(taskId) { this.db.run('UPDATE briefs SET rev = rev + 1, updated_at = ? WHERE task_id = ?', [this.now(), taskId]); }
 
   messages(taskId) {
-    return this.db.all('SELECT * FROM brief_messages WHERE task_id = ? ORDER BY created_at, rowid', [taskId]).map((m) => ({ ...m, content: displayText(m.content), plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []) }));
+    return this.db.all('SELECT * FROM brief_messages WHERE task_id = ? ORDER BY created_at, rowid', [taskId]).map((m) => ({ ...m, content: displayText(m.content), plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []), browsed: parseJson(m.browsed, []) }));
   }
 
   // Everyone who may answer now, the chair first. Another member speaks only if the chair cannot, and is named.
@@ -122,12 +122,13 @@ export class Chair {
           const last = [...history].reverse().find((x) => x.author === 'user');
           const wantsFile = asksForFile(last?.content);
           // The council browser enters the named sites (or searches and enters the best pages) before the reply.
-          const web = wantsBrowse(last?.content) ? await this.#browseFor(last.content, lang, signal) : '';
+          const browsed = wantsBrowse(last?.content) ? await this.#browse(last.content, signal) : null;
+          const web = browsed ? browseContext(browsed, lang) : '';
           const prompt = answerPrompt({ task, lang, today, chair: m, members, messages: history, alone: m.role_key === 'ai', web }, p.maxInputTokens);
           // A file must be whole, so its reply is not asked to be short; the output cap and the continuation still apply.
           const cap = this.gateway.outputCap(m.provider_id, m.model);
           const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, (wantsFile || web) ? cap : p.maxOutputTokens, wantsFile, !!web);
-          this.#store(task.id, m, { message: out.text, plan: null }, out);
+          this.#store(task.id, m, { message: out.text, plan: null, browsed }, out);
           return;
         }
         const run = this.db.get(`SELECT w.content FROM work_replies w JOIN meetings x ON x.id = w.meeting_id WHERE x.task_id = ? AND x.status = 'completed' AND w.kind = 'result' AND w.status = 'ok' ORDER BY w.created_at DESC, w.rowid DESC LIMIT 1`, [task.id]);
@@ -136,7 +137,8 @@ export class Chair {
         const able = members.filter((x) => !this.gateway.blocker(x.provider_id, x.model));
         const ableRoles = able.map((x) => x.role_key);
         const lastUser = [...messages].reverse().find((x) => x.author === 'user');
-        const web = wantsBrowse(lastUser?.content) ? await this.#browseFor(lastUser.content, lang, signal) : '';
+        const browsed = wantsBrowse(lastUser?.content) ? await this.#browse(lastUser.content, signal) : null;
+        const web = browsed ? browseContext(browsed, lang) : '';
         const prompt = chairPrompt({ task, lang, today, chair: m, members: able, messages: transcript(this.db, task, lang, { results: false }), plan, result: run?.content, web }, p.maxInputTokens);
         const call = (user) => ask(prompt, user);
         let out = await call(prompt.user);
@@ -148,7 +150,7 @@ export class Chair {
         // Plain words are still a real answer. Broken JSON is not something to show the user.
         if (!data && !/^\s*[{[`]/.test(out.text)) data = { message: clean(out.text, 3000), plan: null };
         if (!data) throw Object.assign(new Error('UNREADABLE'), { code: 'UNREADABLE' });
-        this.#store(task.id, m, data, out);
+        this.#store(task.id, m, { ...data, browsed }, out);
         // Execute actions if the plan includes them (generate images, search web, etc.)
         if (data.plan?.actions?.length) {
           data.plan.actionResults = await this.#executeActions(task.id, data.plan.actions, signal);
@@ -163,18 +165,18 @@ export class Chair {
     throw last || Object.assign(new Error('NOT_ENOUGH_CONNECTED'), { code: 'NOT_ENOUGH_CONNECTED' });
   }
 
-  // Open the sites the owner named (or search + enter pages) before a reply; '' when nothing was opened.
-  async #browseFor(text, lang, signal) {
+  // Open the sites the owner named (or search + enter pages) before a reply; null when nothing was browsed.
+  // The caller turns it into prompt context with browseContext() and keeps the page list for the UI.
+  async #browse(text, signal) {
     try {
-      const browsed = await browseFor({
+      return await browseFor({
         search: async (q) => {
           if (this.gateway.blocker(SEARCH_ID, '')) return [];
           const r = await this.gateway.search({ query: q, maxResults: 6, purpose: 'browser', signal });
           return r.results || [];
         },
       }, text);
-      return browseContext(browsed, lang);
-    } catch { return ''; }
+    } catch { return null; }
   }
 
   // Plain text, as long as the question needs. A reply cut by the length limit is continued once.
@@ -204,12 +206,22 @@ export class Chair {
 
   #store(taskId, m, data, out) {
     if (!this.db.get('SELECT id FROM tasks WHERE id = ?', [taskId])) return; // deleted while the chair was writing
+    const id = uid('msg');
     this.db.run(
       `INSERT INTO brief_messages (id, task_id, author, source, content, plan, member_id, role_key, name_ar, name_en, is_chair, provider_id, model, model_reported, provider_response_id, call_log_id, tokens_in, tokens_out, latency_ms, created_at)
        VALUES (?,?, 'chair', 'live', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [uid('msg'), taskId, data.message, data.plan ? JSON.stringify(data.plan) : null, m.id, m.role_key, m.name_ar, m.name_en, m.is_chair,
+      [id, taskId, data.message, data.plan ? JSON.stringify(data.plan) : null, m.id, m.role_key, m.name_ar, m.name_en, m.is_chair,
         out.provider, out.model, out.modelReported ?? null, out.responseId ?? null, out.logId ?? null, out.tokensIn ?? null, out.tokensOut ?? null, out.latency ?? null, this.now()],
     );
+    // Pages the council browser opened for this reply: shown as sources in
+    // chat and reopened as tabs in the browser view. Kept apart from `plan`
+    // so a browsing reply is never mistaken for a work plan.
+    const pages = (data.browsed?.pages || []).map((pg) => ({ title: String(pg.title || pg.url).slice(0, 200), url: pg.url }));
+    const failed = (data.browsed?.failures || []).map((url) => ({ title: url, url, failed: true }));
+    const browsed = [...pages, ...failed].slice(0, 8);
+    if (browsed.length && this.db.all('PRAGMA table_info(brief_messages)').some((c) => c.name === 'browsed')) {
+      this.db.run('UPDATE brief_messages SET browsed = ? WHERE id = ?', [JSON.stringify(browsed), id]);
+    }
   }
 
   // Execute actions requested by the chair (generate images, search web, etc.)

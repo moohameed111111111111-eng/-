@@ -1,11 +1,14 @@
-import { act, autoDir, errText, h, hostOf, icon, iconButton, note, toast } from '../ui.js';
-import { post } from '../api.js';
+import { act, autoDir, errText, h, hostOf, icon, iconButton, note, rich, toast } from '../ui.js';
+import { get, post } from '../api.js';
 import { t } from '../i18n.js';
 import { head } from './common.js';
 
-// The council's own browser, on their home screen: type an address or words to
-// search, watch the live page, or switch to reader mode — the page's text then
-// goes to the council as a file in a chat, ready to discuss.
+// The council's own browser, on their home screen: several tabs, an address
+// bar with search, a live view relayed through the app server (most sites
+// open and navigate; sites that block bots explain themselves instead of
+// showing blank), a page-text reader, history and bookmarks — and one button
+// that hands the page to the council, whose own browsing then opens as tabs
+// here, in front of you, with its answer below.
 
 const store = {
   get(k, fallback) { try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; } },
@@ -13,6 +16,8 @@ const store = {
 };
 const getHistory = () => store.get('council.browser.history', []);
 const getBookmarks = () => store.get('council.browser.bookmarks', []);
+const getPrefMode = () => (store.get('council.browser.mode', 'live') === 'reader' ? 'reader' : 'live');
+const setPrefMode = (m) => store.set('council.browser.mode', m);
 
 const normalizeClient = (raw) => {
   const s = String(raw || '').trim();
@@ -27,21 +32,43 @@ const normalizeClient = (raw) => {
   return { kind: 'search', value: s };
 };
 
+const proxySrc = (url) => `/api/web/proxy?url=${encodeURIComponent(url)}`;
+
 export default function browser({ go, query = {} }) {
-  let stack = []; let idx = -1;
-  let mode = 'live'; // 'live' iframe, or 'reader' extracted text
-  let current = null; // { kind:'url'|'search', value, url?, title?, text?, links? }
-  let loadToken = 0;
+  let seq = 0;
+  const mkTab = () => ({ id: ++seq, title: '', stack: [], idx: -1, mode: getPrefMode(), current: null });
+  let tabs = [mkTab()];
+  let activeId = tabs[0].id;
+  const tab = () => tabs.find((x) => x.id === activeId) || tabs[0];
   const readerCache = new Map();
+  let loadToken = 0;
+  let loadTimer = null;
 
   const input = autoDir(h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: t('br.placeholder'), 'aria-label': t('br.placeholder'), dir: 'ltr' }));
-  const frame = h('iframe.browser-frame', { title: t('nav.browser'), sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms', referrerpolicy: 'no-referrer' });
+  // No allow-same-origin: a relayed page runs in its own sandboxed origin and
+  // can never reach this app's storage, cookies or keys.
+  const frame = h('iframe.browser-frame', { title: t('nav.browser'), sandbox: 'allow-scripts allow-forms allow-popups allow-modals allow-downloads', referrerpolicy: 'no-referrer' });
+  const loadBar = h('div.browser-load', { hidden: true }, h('div.browser-load-bar'));
+  function showLoad(on) {
+    loadBar.hidden = !on;
+    clearTimeout(loadTimer);
+    if (on) loadTimer = setTimeout(() => { loadBar.hidden = true; }, 25000);
+  }
+  frame.addEventListener('load', () => showLoad(false));
+
   const external = h('a.btn.quiet.square', { target: '_blank', rel: 'noopener noreferrer', 'aria-label': t('br.external'), title: t('br.external') }, icon('external'));
   const askBtn = h('button.btn.primary', { type: 'button', hidden: true }, icon('message'), t('br.ask'));
   const starBtn = iconButton('star', t('br.bookmark'), () => toggleBookmark());
   const backBtn = iconButton('back', t('br.back'), () => step(-1));
   const fwdBtn = iconButton('forward', t('br.forward'), () => step(1));
-  const reloadBtn = iconButton('refresh', t('br.reload'), () => { if (current?.kind === 'url') mode === 'live' ? setFrame(current.url) : loadReader(current.url, true); });
+  const reloadBtn = iconButton('refresh', t('br.reload'), () => {
+    const tb = tab();
+    if (tb.current?.kind !== 'url') return;
+    if (tb.mode === 'live') { showLoad(true); frame.src = 'about:blank'; setTimeout(() => setFrame(tb.current.value), 40); }
+    else loadReader(tb, tb.current.value, true);
+  });
+  const homeBtn = iconButton('home', t('br.home'), () => goHome());
+
   const liveTab = h('button.mode-tab', { type: 'button' }, icon('eye'), t('br.live'));
   const readerTab = h('button.mode-tab', { type: 'button' }, icon('clip'), t('br.reader'));
   liveTab.onclick = () => setMode('live');
@@ -52,87 +79,179 @@ export default function browser({ go, query = {} }) {
   const liveBox = h('div', { hidden: true }, frame,
     h('p.muted.small', t('br.liveNote'), ' ', h('button.btn.quiet.small', { type: 'button', onclick: () => setMode('reader') }, t('br.reader'))));
   const readerBox = h('div', { hidden: true });
-  const tabs = h('div.mode-tabs', liveTab, readerTab);
+  const councilBox = h('div.council-panel', { hidden: true });
+  const modeTabs = h('div.mode-tabs', liveTab, readerTab);
 
   const sections = { home: homeBox, search: searchBox, live: liveBox, reader: readerBox };
+  function paintModeTabs() {
+    liveTab.classList.toggle('active', tab().mode === 'live');
+    readerTab.classList.toggle('active', tab().mode === 'reader');
+  }
   const showOnly = (name) => {
     for (const [k, el] of Object.entries(sections)) el.hidden = k !== name;
-    tabs.style.display = (name === 'live' || name === 'reader') ? '' : 'none';
-    liveTab.classList.toggle('active', mode === 'live' && (name === 'live' || name === 'reader'));
-    readerTab.classList.toggle('active', mode === 'reader' && (name === 'live' || name === 'reader'));
+    modeTabs.style.display = (name === 'live' || name === 'reader') ? '' : 'none';
+    paintModeTabs();
   };
 
-  function setFrame(url) { frame.src = url; }
-  function setMode(m) {
-    mode = m;
-    if (current?.kind !== 'url') return;
-    if (m === 'live') { showOnly('live'); setFrame(current.url); }
-    else { showOnly('reader'); loadReader(current.url); }
+  // ---------- settings ----------
+  const cloudLine = h('p.muted.small', t('br.cloudpcOff'));
+  const settingsMenu = h('div.browser-settings-menu', { hidden: true });
+  get('/cloudpc/status').then((st) => {
+    cloudLine.textContent = st?.configured ? `CloudPC: ${st.provider || ''}` : t('br.cloudpcOff');
+  }).catch(() => { cloudLine.textContent = t('br.cloudpcOff'); });
+  function paintSettings() {
+    const modeNow = getPrefMode();
+    const modeBtn = (m, ic) => h('button', {
+      type: 'button', class: `btn ${modeNow === m ? 'primary' : 'quiet'}`,
+      onclick: () => { setPrefMode(m); tab().mode = m; paintSettings(); applyEntry(tab()); },
+    }, icon(ic), t(m === 'live' ? 'br.live' : 'br.reader'));
+    settingsMenu.replaceChildren(
+      h('div.browser-set-row', h('span', t('br.setDefault')), h('div.row', modeBtn('live', 'eye'), modeBtn('reader', 'clip'))),
+      h('div.browser-set-row', h('button.btn.quiet', { type: 'button', onclick: act(async () => { store.set('council.browser.history', []); renderHome(); toast(t('br.cleared')); }) }, icon('history'), t('br.clearHistory'))),
+      h('div.browser-set-row', h('button.btn.quiet', { type: 'button', onclick: act(async () => { store.set('council.browser.bookmarks', []); renderHome(); navButtons(); toast(t('br.cleared')); }) }, icon('star'), t('br.clearBookmarks'))),
+      cloudLine,
+    );
   }
-  function step(d) {
-    const next = idx + d;
-    if (next < 0 || next >= stack.length) return;
-    idx = next;
-    apply(stack[idx]);
+  const settingsBtn = iconButton('settings', t('br.settings'), () => {
+    settingsMenu.hidden = !settingsMenu.hidden;
+    if (!settingsMenu.hidden) paintSettings();
+  });
+  const settingsWrap = h('div.browser-settings', settingsBtn, settingsMenu);
+
+  // ---------- tabs ----------
+  const tabbar = h('div.browser-tabbar');
+  function paintTabs() {
+    tabbar.replaceChildren(...tabs.map((tb) => {
+      const label = tb.title || (tb.current?.kind === 'url' ? hostOf(tb.current.value) : tb.current?.kind === 'search' ? tb.current.value : t('br.newTab'));
+      return h('button.btab' + (tb.id === activeId ? '.active' : ''), { type: 'button', title: label, onclick: () => activate(tb.id) },
+        h('span.btab-title', label),
+        h('span.btab-close', { role: 'button', 'aria-label': t('br.closeTab'), title: t('br.closeTab'), onclick: (e) => { e.stopPropagation(); closeTab(tb.id); } }, icon('x')));
+    }), h('button.btn.quiet.square', { type: 'button', 'aria-label': t('br.newTab'), title: t('br.newTab'), onclick: () => { const tb = mkTab(); tabs.push(tb); activate(tb.id); input.focus(); } }, icon('plus')));
   }
-  function navButtons() {
-    backBtn.disabled = idx <= 0;
-    fwdBtn.disabled = idx >= stack.length - 1;
-    starBtn.classList.toggle('bookmarked', !!(current?.url && getBookmarks().some((b) => b.url === current.url)));
+  function activate(id) {
+    if (!tabs.some((x) => x.id === id)) return;
+    activeId = id;
+    loadToken++;
+    settingsMenu.hidden = true;
+    paintTabs();
+    applyEntry(tab());
+  }
+  function closeTab(id) {
+    const at = tabs.findIndex((x) => x.id === id);
+    if (at < 0) return;
+    const wasActive = tabs[at].id === activeId;
+    tabs.splice(at, 1);
+    if (!tabs.length) tabs = [mkTab()];
+    if (wasActive) activate(tabs[Math.min(at, tabs.length - 1)].id);
+    else paintTabs();
+  }
+  function openInNewTab(url, mode = 'live') {
+    const tb = mkTab();
+    tb.mode = mode;
+    tb.stack = [{ kind: 'url', value: url }];
+    tb.idx = 0;
+    tabs.push(tb);
+    return tb;
+  }
+  function goHome() {
+    const tb = tab();
+    tb.stack = []; tb.idx = -1; tb.current = null; tb.title = '';
+    loadToken++;
+    settingsMenu.hidden = true;
+    paintTabs();
+    applyEntry(tb);
   }
 
+  // ---------- navigation (per tab) ----------
+  function setFrame(url) { showLoad(true); frame.src = proxySrc(url); }
+  function setMode(m) {
+    const tb = tab();
+    tb.mode = m;
+    paintModeTabs();
+    if (tb.current?.kind !== 'url') return;
+    applyEntry(tb);
+  }
+  function step(d) {
+    const tb = tab();
+    const next = tb.idx + d;
+    if (next < 0 || next >= tb.stack.length) return;
+    tb.idx = next;
+    applyEntry(tb);
+  }
+  function navButtons() {
+    const tb = tab();
+    backBtn.disabled = tb.idx <= 0;
+    fwdBtn.disabled = tb.idx >= tb.stack.length - 1;
+    starBtn.classList.toggle('bookmarked', !!(tb.current?.kind === 'url' && getBookmarks().some((b) => b.url === tb.current.value)));
+  }
   function saveHistory(url, title) {
     const rows = getHistory().filter((x) => x.url !== url);
     rows.unshift({ url, title: title || hostOf(url), at: Date.now() });
     store.set('council.browser.history', rows.slice(0, 40));
   }
   function toggleBookmark() {
-    if (!current?.url) return;
-    const olds = getBookmarks();
-    const has = olds.some((b) => b.url === current.url);
-    store.set('council.browser.bookmarks', has ? olds.filter((b) => b.url !== current.url) : [{ url: current.url, title: current.title || hostOf(current.url) }, ...olds].slice(0, 60));
+    const tb = tab();
+    if (tb.current?.kind !== 'url') return;
+    const url = tb.current.value;
+    const has = getBookmarks().some((b) => b.url === url);
+    store.set('council.browser.bookmarks', has ? getBookmarks().filter((b) => b.url !== url) : [{ url, title: tb.title || hostOf(url) }, ...getBookmarks()].slice(0, 60));
     navButtons();
     toast(has ? t('br.unbookmarked') : t('br.bookmarked'));
   }
-
-  function openUrl(url, { reader = false, push = true } = {}) {
-    const target = { kind: 'url', value: url };
-    if (push) { stack = stack.slice(0, idx + 1); stack.push(target); idx = stack.length - 1; }
-    if (reader) mode = 'reader';
-    apply(target);
+  function pushEntry(tb, entry) {
+    tb.stack = tb.stack.slice(0, tb.idx + 1);
+    tb.stack.push(entry);
+    tb.idx = tb.stack.length - 1;
+  }
+  function openUrl(url, { reader = false } = {}) {
+    const tb = tab();
+    if (reader) tb.mode = 'reader';
+    pushEntry(tb, { kind: 'url', value: url });
+    applyEntry(tb);
   }
   function navigate(raw) {
     const target = normalizeClient(raw);
     if (!target) return;
-    stack = stack.slice(0, idx + 1); stack.push(target); idx = stack.length - 1;
-    apply(target);
+    pushEntry(tab(), target);
+    applyEntry(tab());
   }
-  function apply(target) {
-    navButtons();
-    askBtn.hidden = true;
-    if (target.kind === 'search') {
-      current = { ...target };
-      input.value = target.value;
-      external.removeAttribute('href');
-      showOnly('search');
-      runSearch(target.value);
+  function applyEntry(tb) {
+    const entry = tb.stack[tb.idx] || null;
+    tb.current = entry ? { ...entry } : null;
+    const active = tb === tab();
+    if (active) {
+      input.value = entry?.value || '';
+      askBtn.hidden = true;
+      settingsMenu.hidden = true;
+      navButtons();
+      paintTabs();
+    }
+    if (!entry) {
+      if (active) { external.removeAttribute('href'); showOnly('home'); }
       return;
     }
-    const url = target.value;
-    current = { kind: 'url', value: url, url };
-    input.value = url;
-    external.href = url;
-    saveHistory(url, current.title);
-    navButtons();
-    setMode(mode);
+    if (entry.kind === 'search') {
+      if (active) { external.removeAttribute('href'); showOnly('search'); }
+      runSearch(tb, entry.value);
+      return;
+    }
+    saveHistory(entry.value, tb.title);
+    if (active) {
+      external.href = entry.value;
+      if (tb.mode === 'live') { showOnly('live'); setFrame(entry.value); }
+      else { showOnly('reader'); loadReader(tb, entry.value); }
+    }
   }
 
-  async function runSearch(q) {
+  // ---------- search & reader ----------
+  async function runSearch(tb, q) {
     const token = ++loadToken;
-    searchBox.replaceChildren(h('p.state.busy', t('br.searching')));
+    const active = () => tb === tab() && token === loadToken;
+    if (tb === tab()) { showLoad(true); searchBox.replaceChildren(h('p.state.busy', t('br.searching'))); }
     try {
       const r = await post('/web/search', { query: q }, { timeoutMs: 60000 });
-      if (token !== loadToken) return;
+      if (!active()) return;
+      showLoad(false);
       const results = r.results || [];
       searchBox.replaceChildren(
         h('h2', t('br.results')),
@@ -141,37 +260,44 @@ export default function browser({ go, query = {} }) {
           h('span.muted.small.ltr', hostOf(x.url)),
           x.snippet ? h('p.small.muted', x.snippet) : null))) : h('p.muted', t('br.noResults')));
     } catch (e) {
-      if (token !== loadToken) return;
-      searchBox.replaceChildren(note('bad', 'alert', errText(e), h('div.row', h('button.btn', { type: 'button', onclick: () => runSearch(q) }, t('act.retry')))));
+      if (!active()) return;
+      showLoad(false);
+      searchBox.replaceChildren(note('bad', 'alert', errText(e), h('div.row', h('button.btn', { type: 'button', onclick: () => runSearch(tb, q) }, t('act.retry')))));
     }
   }
 
-  async function loadReader(url, force = false) {
+  async function loadReader(tb, url, force = false) {
     const token = ++loadToken;
-    if (!force && readerCache.has(url)) { renderReader({ ...readerCache.get(url), url }); return; }
-    readerBox.replaceChildren(h('p.state.busy', t('br.loading')));
+    const active = () => tb === tab() && token === loadToken;
+    if (!force && readerCache.has(url)) { renderReader(tb, { ...readerCache.get(url), url }); return; }
+    if (tb === tab()) { showLoad(true); readerBox.replaceChildren(h('p.state.busy', t('br.loading'))); }
     try {
       const r = await post('/web/read', { url }, { timeoutMs: 60000 });
       if (token !== loadToken) return;
       readerCache.set(url, r);
       if (readerCache.size > 20) readerCache.delete(readerCache.keys().next().value);
-      renderReader(r);
+      renderReader(tb, r);
     } catch (e) {
-      if (token !== loadToken) return;
+      if (!active()) return;
+      showLoad(false);
       readerBox.replaceChildren(note('bad', 'alert', errText(e),
-        h('div.row', h('button.btn', { type: 'button', onclick: () => loadReader(url, true) }, icon('refresh'), t('act.retry')),
+        h('div.row', h('button.btn', { type: 'button', onclick: () => loadReader(tb, url, true) }, icon('refresh'), t('act.retry')),
           h('a.btn', { href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), t('br.external')))));
     }
   }
 
-  function renderReader(r) {
-    const url = r.url || current?.url || '';
+  function renderReader(tb, r) {
+    const url = r.url || tb.current?.value || '';
     const title = r.title || hostOf(url);
-    current = { ...current, url, value: url, title, text: r.text || '', links: r.links || [] };
+    tb.title = title;
+    tb.current = { ...(tb.current || {}), kind: 'url', value: url, url, title, text: r.text || '', links: r.links || [] };
+    saveHistory(url, title);
+    if (tb !== tab()) return;
+    showLoad(false);
     input.value = url;
     external.href = url;
-    saveHistory(url, title);
     navButtons();
+    paintTabs();
     const paras = String(r.text || '').split(/\n\n+/).filter((x) => x.trim()).slice(0, 300).map((x) => h('p', { dir: 'auto' }, x.trim()));
     const links = (r.links || []).length ? h('details.filepv', h('summary', t('br.links')),
       h('ul.browser-links', r.links.map((l) => h('li', h('button.btn.quiet', { type: 'button', onclick: () => openUrl(l.url, { reader: true }) }, h('bdi', l.text || hostOf(l.url)), h('span.muted.small.ltr', hostOf(l.url))))))) : null;
@@ -180,22 +306,80 @@ export default function browser({ go, query = {} }) {
       h('p.muted.small.ltr', url),
       h('div.reader-text', paras.length ? paras : h('p.muted', t('br.empty'))),
       links);
-    askBtn.hidden = !(current.text || '').trim();
+    askBtn.hidden = !(tb.current.text || '').trim();
+  }
+
+  // ---------- ask the council — and watch it browse ----------
+  function councilPanelClose() {
+    councilBox.hidden = true;
+    councilBox.replaceChildren();
+  }
+  function finishCouncil(chatId, reply) {
+    showLoad(false);
+    const browsed = reply.browsed || [];
+    const opened = browsed.filter((p) => !p.failed).map((p) => openInNewTab(p.url));
+    councilBox.hidden = false;
+    councilBox.replaceChildren(
+      h('div.row', h('h3', icon('globe'), ' ', t('br.councilVisited')), h('span.grow'),
+        h('button.btn.quiet.square', { type: 'button', 'aria-label': t('side.close'), title: t('side.close'), onclick: councilPanelClose }, icon('x'))),
+      browsed.length ? h('div.row', browsed.map((p) => p.failed
+        ? h('span.muted.small', `${hostOf(p.url)} · ${t('br.failedOpen')}`)
+        : h('button.btn.quiet', { type: 'button', onclick: () => { const nt = openInNewTab(p.url); paintTabs(); activate(nt.id); } }, icon('globe'), h('bdi', p.title || hostOf(p.url))))) : h('p.muted.small', t('br.noneVisited')),
+      h('h3', t('br.councilAnswer')),
+      h('div.council-answer', rich(reply.content)),
+      h('div.row', h('a.btn', { href: `#/c/${chatId}` }, icon('message'), t('br.openChat'))),
+    );
+    paintTabs();
+    if (opened.length) activate(opened[0].id);
+  }
+  function failCouncil(chatId, code) {
+    showLoad(false);
+    councilBox.hidden = false;
+    councilBox.replaceChildren(
+      h('div.row', h('h3', icon('alert'), ' ', t('br.councilAnswer')), h('span.grow'),
+        h('button.btn.quiet.square', { type: 'button', 'aria-label': t('side.close'), title: t('side.close'), onclick: councilPanelClose }, icon('x'))),
+      note('bad', 'alert', errText(code)),
+      chatId ? h('div.row', h('a.btn', { href: `#/c/${chatId}` }, icon('message'), t('br.openChat'))) : null,
+    );
   }
 
   askBtn.onclick = act(async () => {
-    if (!current?.text) return;
-    const slug = String(current.title || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'page';
-    const v = await post('/chats', {
-      text: t('br.askText', { title: current.title || hostOf(current.url), url: current.url }),
-      how: 'chat',
-      attachments: [{ name: `${slug}.txt`, type: 'text/plain', size: current.text.length, content: current.text.slice(0, 90000) }],
-    }, { timeoutMs: 60000 });
-    go(`#/c/${v.id}`);
+    const tb = tab();
+    const c = tb.current;
+    if (!c?.text) return;
+    const slug = String(c.title || 'page').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'page';
+    councilBox.hidden = false;
+    councilBox.replaceChildren(
+      h('div.row', h('h3', icon('globe'), ' ', t('br.councilBrowsing')), h('span.grow'),
+        h('button.btn.quiet.square', { type: 'button', 'aria-label': t('side.close'), title: t('side.close'), onclick: councilPanelClose }, icon('x'))),
+      h('p.state.busy', t('br.councilWait')));
+    showLoad(true);
+    let v;
+    try {
+      v = await post('/chats', {
+        text: t('br.askText', { title: c.title || hostOf(c.url || c.value), url: c.url || c.value }),
+        how: 'chat',
+        attachments: [{ name: `${slug}.txt`, type: 'text/plain', size: c.text.length, content: c.text.slice(0, 90000) }],
+      }, { timeoutMs: 60000 });
+    } catch (e) { failCouncil('', e.code || 'NETWORK'); return; }
+    const chatId = v.id;
+    let tries = 0;
+    const poll = async () => {
+      if (!councilBox.isConnected || councilBox.hidden || tries++ > 90) { showLoad(false); return; }
+      try {
+        const view = await get(`/chats/${chatId}`);
+        const reply = [...(view.items || [])].reverse().find((x) => x.type === 'chair');
+        if (reply && !view.busy) { finishCouncil(chatId, reply); return; }
+        if (!view.busy && view.error && !reply) { failCouncil(chatId, view.error); return; }
+      } catch { /* keep watching */ }
+      setTimeout(poll, 1500);
+    };
+    poll();
   });
 
+  // ---------- home ----------
   function linkRow(x, del) {
-    return h('li', h('button.btn.quiet.browser-result', { type: 'button', onclick: () => openUrl(x.url, { reader: true }) }, h('bdi', x.title || hostOf(x.url))),
+    return h('li', h('button.btn.quiet.browser-result', { type: 'button', onclick: () => openUrl(x.url) }, h('bdi', x.title || hostOf(x.url))),
       h('span.muted.small.ltr', hostOf(x.url)),
       del ? h('button.btn.quiet.square', { type: 'button', 'aria-label': t('act.delete'), onclick: act(async () => { del(x); renderHome(); }) }, icon('trash')) : null);
   }
@@ -209,28 +393,29 @@ export default function browser({ go, query = {} }) {
     ];
     homeBox.replaceChildren(
       h('section.panel', h('h2', t('br.quick')),
-        h('div.row', quick.map((x) => h('button.btn', { type: 'button', onclick: () => openUrl(x.url, { reader: true }) }, icon('globe'), x.title)))),
+        h('div.row', quick.map((x) => h('button.btn', { type: 'button', onclick: () => openUrl(x.url) }, icon('globe'), x.title)))),
       bookmarks.length ? h('section.panel', h('h2', t('br.bookmarks')), h('ul.browser-list', bookmarks.map((x) => linkRow(x, () => store.set('council.browser.bookmarks', getBookmarks().filter((b) => b.url !== x.url)))))) : null,
       h('section.panel', h('h2', t('br.history')),
         history.length ? h('ul.browser-list', history.map((x) => linkRow(x, () => store.set('council.browser.history', getHistory().filter((b) => b.url !== x.url))))) : h('p.muted', t('br.noHistory'))));
   }
 
-  const form = h('form.browserbar', { onsubmit: (e) => { e.preventDefault(); navigate(input.value); } },
-    backBtn, fwdBtn, reloadBtn,
+  const form = h('form.browserbar', { onsubmit: (e) => { e.preventDefault(); settingsMenu.hidden = true; navigate(input.value); } },
+    backBtn, fwdBtn, reloadBtn, homeBtn,
     h('div.browser-omnibox', h('span', icon('lock')), input),
     h('button.btn.primary', { type: 'submit' }, icon('search'), t('br.go')),
-    starBtn, external, askBtn);
+    starBtn, external, askBtn, settingsWrap);
 
   renderHome();
+  paintTabs();
   showOnly('home');
   navButtons();
 
   return {
     title: t('nav.browser'), kind: 'browser',
-    el: [head(t('nav.browser'), t('br.sub')), form, tabs, homeBox, searchBox, liveBox, readerBox],
+    el: [head(t('nav.browser'), t('br.sub')), tabbar, form, loadBar, modeTabs, homeBox, searchBox, liveBox, readerBox, councilBox],
     ready: () => {
       const start = query.url || query.q;
-      if (start) { if (query.url) mode = 'reader'; navigate(start); }
+      if (start) navigate(start);
       else input.focus();
     },
   };

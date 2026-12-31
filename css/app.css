@@ -344,6 +344,25 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
 .browser-frame { width: 100%; height: min(72vh, 900px); border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .browser-results, .browser-list, .browser-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .browser-result { justify-content: flex-start; text-align: start; height: auto; min-height: 0; }
+.browser-tabbar { display: flex; gap: 6px; align-items: center; overflow-x: auto; padding: 6px 0 2px; scrollbar-width: thin; }
+.btab { display: inline-flex; align-items: center; gap: 6px; max-width: 230px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); cursor: pointer; white-space: nowrap; font: inherit; font-size: .9rem; }
+.btab.active { color: var(--ink); border-color: var(--line-strong); background: var(--raised); }
+.btab-title { overflow: hidden; text-overflow: ellipsis; }
+.btab-close { display: inline-flex; opacity: .65; border-radius: 4px; padding: 1px; }
+.btab-close:hover { opacity: 1; color: var(--bad); }
+.btab-close svg { width: 14px; height: 14px; }
+.browser-load { height: 3px; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.browser-load-bar { height: 100%; width: 35%; background: var(--link); border-radius: 3px; animation: bload 1.1s ease-in-out infinite; }
+@keyframes bload { 0% { transform: translateX(-110%); } 100% { transform: translateX(320%); } }
+.browser-settings { position: relative; }
+.browser-settings-menu { position: absolute; inset-inline-end: 0; top: calc(100% + 8px); z-index: 40; min-width: 250px; max-width: min(320px, 90vw); display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.browser-settings-menu[hidden] { display: none; }
+.browser-set-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.council-panel { display: grid; gap: 8px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 14px; background: var(--surface); margin-top: 10px; }
+.council-panel h3 { margin: 0; display: flex; align-items: center; gap: 6px; }
+.council-answer { max-height: 280px; overflow: auto; }
+.browsed { display: grid; gap: 4px; margin-top: 8px; }
+.browsed .row { flex-wrap: wrap; }
 .reader-text { display: grid; gap: 12px; line-height: 1.9; max-width: 75ch; }
 
 /* ---- file attachments in work mode ---- */

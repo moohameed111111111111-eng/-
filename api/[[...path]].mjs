@@ -140,6 +140,11 @@ export default async function handler(req, res) {
       query: Object.fromEntries(url.searchParams),
       body: parseBody(req),
     });
+    if (r.raw) {
+      for (const [k, v] of Object.entries(r.raw.headers || {})) res.setHeader(k, v);
+      if (r.raw.contentType) res.setHeader('content-type', r.raw.contentType);
+      return res.status(r.status).send(Buffer.from(r.raw.body));
+    }
     return res.status(r.status).json(r.json);
   } catch (e) {
     console.error(e);

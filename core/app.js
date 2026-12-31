@@ -7,8 +7,9 @@ import { Chair } from './chair.js';
 import { Engine, STAGES, WORK_STAGES, stripThinking } from './engine.js';
 import { timeline, titled } from './talk.js';
 import { AppError, clean, modelName, parseJson, uid, looksBinary, displayText } from './util.js';
-import { assertPublicUrl, htmlToReadable, parseDuckResults } from './web.js';
-import { fetchPublicPage } from './browse.js';
+import { assertPublicUrl, botBlockReason, htmlToReadable, parseDuckResults, proxyAssetHeaders, proxyErrorHtml, proxyHeaders, rewriteCssForProxy, rewriteHtmlForProxy } from './web.js';
+import { fetchPublicPage, fetchPublicRaw } from './browse.js';
+import { createCloudPc } from './cloudpc.js';
 
 export const APP_VERSION = '2.0.0';
 
@@ -51,6 +52,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   const engine = new Engine({ db, gateway, now, getSetting, wait, onError });
   engine.recoverAfterRestart();
   const chair = new Chair({ db, gateway, now, getSetting, wait, onError });
+  const cloudPc = createCloudPc(); // CloudPC integration point: interface only today, nothing connected (core/cloudpc.js)
 
   function seed() {
     db.tx(() => {
@@ -558,6 +560,46 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     return { query, results };
   });
 
+  // ---- built-in browser live view: relay a public page through the app ----
+  // HTML is rewritten so links and pictures keep navigating through the proxy;
+  // sites that block bots (or refuse, or need sign-in) get a readable page
+  // explaining why instead of a blank frame. No cookies are ever forwarded,
+  // and documents run sandboxed (see PROXY_CSP in web.js).
+  on('GET', '/web/proxy', async ({ q }) => {
+    const page = (status, body, contentType, headers = proxyHeaders()) => ({ __raw: true, status, body, contentType, headers });
+    const asText = (bytes, ct = '') => {
+      const charset = ct.match(/charset=([^;\s]+)/i)?.[1];
+      try { return new TextDecoder(charset || 'utf-8').decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
+    };
+    let target;
+    try { target = assertPublicUrl(q.url); } catch { return page(400, proxyErrorHtml(q.url || '', 'invalid'), 'text/html; charset=utf-8'); }
+    let fetched;
+    try { fetched = await fetchPublicRaw(target.href); }
+    catch { return page(502, proxyErrorHtml(target.href, 'fetch'), 'text/html; charset=utf-8'); }
+    const ct = (fetched.contentType || '').toLowerCase();
+    const sample = /html|text\/|application\/(json|xml)/i.test(ct) ? asText(fetched.bytes.subarray(0, 65536), ct) : '';
+    const reason = botBlockReason(fetched.status, sample);
+    if (fetched.status < 200 || fetched.status >= 300) return page(502, proxyErrorHtml(fetched.url, reason || 'fetch'), 'text/html; charset=utf-8');
+    if (reason === 'bot' && /html/i.test(ct)) return page(502, proxyErrorHtml(fetched.url, 'bot'), 'text/html; charset=utf-8');
+    if (/html|application\/xhtml/i.test(ct) || (!ct && /^\s*(<!doctype html|<html)/i.test(sample))) {
+      return page(200, rewriteHtmlForProxy(asText(fetched.bytes, ct), fetched.url), 'text/html; charset=utf-8');
+    }
+    if (/^text\/css/i.test(ct)) return page(200, rewriteCssForProxy(asText(fetched.bytes, ct), fetched.url), 'text/css; charset=utf-8', proxyAssetHeaders());
+    if (/^text\/plain/i.test(ct)) return page(200, fetched.bytes, 'text/plain; charset=utf-8');
+    const mime = ct.split(';')[0].trim();
+    if (/^(image|font|audio|video)\//i.test(mime) || /javascript|ecmascript/i.test(mime)) {
+      return page(200, fetched.bytes, mime, proxyAssetHeaders());
+    }
+    if (mime === 'application/pdf') {
+      const name = (fetched.url.split('/').pop() || 'file.pdf').split('?')[0].replace(/[^\w.\-]+/g, '_') || 'file.pdf';
+      return page(200, fetched.bytes, 'application/pdf', proxyAssetHeaders({ 'content-disposition': `attachment; filename="${name}"` }));
+    }
+    return page(502, proxyErrorHtml(fetched.url, 'type'), 'text/html; charset=utf-8');
+  });
+
+  // CloudPC status: honestly "not connected" until a provider is wired in (core/cloudpc.js).
+  on('GET', '/cloudpc/status', () => cloudPc.status());
+
   // Embeddings
   on('POST', '/embeddings', async ({ body }) => {
     const { provider, model, text } = body;
@@ -897,7 +939,9 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
         if (!m) continue;
         known = true;
         if (r.method !== method) continue;
-        return { status: 200, json: await r.fn({ p: m.groups || {}, q: query, body: body && typeof body === 'object' ? body : {} }) };
+        const out = await r.fn({ p: m.groups || {}, q: query, body: body && typeof body === 'object' ? body : {} });
+        // Routes may answer with raw bytes (the browsing proxy): pass them through untouched.
+        return out && out.__raw ? { status: out.status || 200, raw: out } : { status: 200, json: out };
       }
       throw new AppError(known ? 405 : 404, known ? 'METHOD_NOT_ALLOWED' : 'NOT_FOUND');
     } catch (err) {
