@@ -65,11 +65,45 @@ function card(first, refreshBoot) {
     return h('ul.steps', { role: 'status' }, steps.map((s) => {
       const text = s.step === 'key' ? t('tp.key') : s.step === 'plan' ? t(s.ok ? 'tp.plan' : 'tp.plan.bad', { plan: s.plan || '?', n: fmt.num(s.left), max: fmt.num(s.limit) })
         : s.step === 'account' ? (s.ok ? `${t('tp.account')}${s.limit ? ` ${t('quota.tokens', { n: fmt.num(s.left), max: fmt.num(s.limit) })}` : ''}` : t('tp.account.bad', { plan: s.plan || '-', usd: s.wallet }))
-        : s.step === 'search' ? t('tp.search', { s: fmt.secs(s.latency), text: s.text }) : s.step === 'models' ? t('tp.models', { free: s.free, total: s.total })
+        : s.step === 'search' ? t('tp.search', { s: fmt.secs(s.latency), text: s.text }) : s.step === 'files' ? t('tp.files', { n: fmt.num(s.count), s: fmt.secs(s.latency) })
+        : s.step === 'models' ? t('tp.models', { free: s.free, total: s.total })
         : s.step === 'reply' && s.ok ? t('tp.reply', { model: s.model, s: fmt.secs(s.latency), text: s.text })
           : s.step === 'reply' ? t('tp.blocked', { why: errText(s.code) }) : errText(s.code);
       return h('li', { class: s.ok ? '' : 'no' }, icon(s.ok ? 'check' : 'alert'), h('div', h('p', text), s.message && h('p.small.muted.ltr', s.message)));
     }));
+  }
+
+  // Dropbox file browser (storage providers only): navigate folders, open a
+  // file through a short-lived link, upload into the current folder.
+  let dropPath = '';
+  function storageBrowser() {
+    const body = h('div');
+    const up = h('button.btn.quiet', { type: 'button', onclick: act(async () => { dropPath = dropPath.includes('/') ? dropPath.slice(0, dropPath.lastIndexOf('/')) : ''; await paint(); }) }, icon('upload'), t('ap.dropbox.up'));
+    const fileInput = h('input', { type: 'file', hidden: true, onchange: act(async () => {
+      const f = fileInput.files?.[0]; fileInput.value = '';
+      if (!f) return;
+      if (f.size > 25 * 1024 * 1024) { toast(t('ap.dropbox.toobig'), true); return; }
+      const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+      await post(`/providers/${p.id}/files/upload`, { path: dropPath, name: f.name, content: String(dataUrl).split(',')[1] || '' });
+      toast(t('ap.dropbox.uploaded'));
+      await paint();
+    }) });
+    const uploadBtn = h('button.btn.quiet', { type: 'button', onclick: () => fileInput.click() }, icon('upload'), t('ap.dropbox.upload'));
+    async function paint() {
+      let entries = []; let oops = null;
+      try { ({ entries } = await get(`/providers/${p.id}/files?path=${encodeURIComponent(dropPath)}`)); } catch (e) { oops = e; }
+      const rows = (entries || []).map((en) => (en.tag === 'folder'
+        ? h('button.btn.quiet', { type: 'button', onclick: act(async () => { dropPath = en.path; await paint(); }) }, icon('download'), en.name)
+        : h('div.row', h('span', `${en.name}${en.size != null ? ` (${fmt.num(en.size)})` : ''}`),
+          h('button.btn.quiet', { type: 'button', onclick: act(async () => {
+            const r = await get(`/providers/${p.id}/files/link?path=${encodeURIComponent(en.path)}`);
+            if (r?.link) h('a', { href: r.link, target: '_blank', rel: 'noopener' }).click();
+          }) }, icon('external'), t('ap.dropbox.openfile')))));
+      body.replaceChildren(...(oops ? [h('p', errText(oops))] : rows.length ? rows : [h('p.muted', t('ap.dropbox.empty'))]));
+    }
+    const det = h('details', h('summary', t('ap.dropbox.open')), h('div.row', up, uploadBtn, fileInput), body);
+    det.addEventListener('toggle', () => { if (det.open) paint(); });
+    return det;
   }
 
   function draw() {
@@ -87,6 +121,7 @@ function card(first, refreshBoot) {
       search && note('', 'search', t('ap.search'), t('ap.search.free')),
       p.id === 'orcarouter' && note('', 'share', t('ap.orca'), t('ap.orca.link')),
       p.id === 'xkiro' && note('', 'share', t('ap.xkiro'), t('ap.xkiro.free')),
+      p.id === 'dropbox' && note('', 'share', t('ap.dropbox')),
       p.lock && note('bad', 'lock', h('p', errText(p.lock.code)), p.lock.until && h('p.small', t('quota.reset', { at: fmt.dateTime(p.lock.until) })),
         LOCKS.includes(p.lock.code) && h('button.btn', { onclick: run(() => post(`/providers/${p.id}/unlock`)) }, t('ap.unlock'))),
       keyForm(),
@@ -97,6 +132,7 @@ function card(first, refreshBoot) {
       GATEWAYS.includes(p.id) && p.catalogueAt && h('p.small.muted', t('ap.models', { free: p.models.length, paid: p.paidModelsHidden })),
       p.account?.isFreeTier === false && note('warn', 'alert', t('ap.haspaid')),
       stepList(),
+      p.id === 'dropbox' && p.hasKey && storageBrowser(),
       !steps && p.test.at && h('p.small.muted', t('ts.at', { at: fmt.dateTime(p.test.at) }), p.test.code && `. ${errText(p.test.code)}`),
       h('div.row',
         h('button.btn', { disabled: !p.hasKey, onclick: run(async () => { const r = await post(`/providers/${p.id}/test`); steps = r.steps; return r.provider; }) }, t('ap.test')),

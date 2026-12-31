@@ -6,7 +6,7 @@ import { PROVIDERS } from '/core/policy.js';
 import { list, viaOwner } from '/owner-keys.js';
 
 const fail = (code) => Object.assign(new Error(code), { code });
-const HOSTS = new Set(Object.values(PROVIDERS).map((p) => p.host));
+const HOSTS = new Set(Object.values(PROVIDERS).flatMap((p) => [p.host, ...(p.hosts || [])]));
 
 // ---- IndexedDB: one small key-value store ----------------------------------------------------------
 const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
