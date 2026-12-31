@@ -8,6 +8,7 @@ import { Engine, STAGES, WORK_STAGES, stripThinking } from './engine.js';
 import { timeline, titled } from './talk.js';
 import { AppError, clean, modelName, parseJson, uid, looksBinary, displayText } from './util.js';
 import { assertPublicUrl, htmlToReadable, parseDuckResults } from './web.js';
+import { fetchPublicPage } from './browse.js';
 
 export const APP_VERSION = '2.0.0';
 
@@ -525,54 +526,6 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   });
 
   // ---- built-in browser: read a public page as text, and search the web ----
-  async function fetchPublicPage(input) {
-    let url;
-    try { url = assertPublicUrl(input); } catch (e) { throw new AppError(400, e.code || 'WEB_URL_BLOCKED'); }
-    const cap = 2000000;
-    for (let hop = 0; hop <= 5; hop++) {
-      let res;
-      try {
-        res = await fetch(url, {
-          headers: { 'user-agent': 'Mozilla/5.0 (compatible; AI-Council-Browser/1.0)', accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.8,*/*;q=0.5' },
-          redirect: 'manual',
-          signal: AbortSignal.timeout(20000),
-        });
-      } catch { throw new AppError(502, 'WEB_FETCH_FAILED'); }
-      if ([301, 302, 303, 307, 308].includes(res.status)) {
-        const loc = res.headers.get('location');
-        if (!loc) throw new AppError(502, 'WEB_FETCH_FAILED');
-        try { url = assertPublicUrl(new URL(loc, url)); } catch (e) { throw new AppError(400, e.code || 'WEB_URL_BLOCKED'); }
-        continue;
-      }
-      if (res.status < 200 || res.status >= 300) throw new AppError(502, 'WEB_FETCH_FAILED');
-      const contentType = res.headers.get('content-type') || '';
-      let bytes;
-      if (res.body && res.body.getReader) {
-        const reader = res.body.getReader();
-        const chunks = []; let total = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          total += value.length;
-          chunks.push(value.subarray(0, Math.max(0, cap - (total - value.length))));
-          if (total >= cap) { await reader.cancel().catch(() => {}); break; }
-        }
-        bytes = new Uint8Array(total > cap ? cap : total);
-        let at = 0;
-        for (const c of chunks) { bytes.set(c.subarray(0, cap - at), at); at += c.length; if (at >= cap) break; }
-      } else {
-        bytes = new Uint8Array(await res.arrayBuffer());
-        if (bytes.length > cap) bytes = bytes.subarray(0, cap);
-      }
-      let text;
-      const charset = contentType.match(/charset=([^;\s]+)/i)?.[1];
-      try { text = new TextDecoder(charset || 'utf-8').decode(bytes); }
-      catch { text = new TextDecoder('utf-8').decode(bytes); }
-      return { url: url.href, status: res.status, contentType, text };
-    }
-    throw new AppError(502, 'WEB_FETCH_FAILED');
-  }
-
   on('POST', '/web/read', async ({ body }) => {
     const page = await fetchPublicPage(body.url);
     if (/^text\/(plain|markdown)|application\/(json|xml|text)/i.test(page.contentType) && !/html/i.test(page.contentType)) {

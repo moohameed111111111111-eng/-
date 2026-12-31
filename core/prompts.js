@@ -171,7 +171,7 @@ export function buildPrompt(stage, ctx, maxInputTokens) {
   }
   if (sources.length) {
     const long = LONG_EXTRACT.has(stage);
-    sections.push({ title: t.sources, weight: long ? 4 : 2, text: sources.map((s) => `[S${s.number}] ${s.title.slice(0, 120)}${s.title ? ' ' : ''}(${hostOf(s.url)})\n${s.content.slice(0, long ? 600 : 220)}`).join('\n') });
+    sections.push({ title: t.sources, weight: long ? 4 : 2, text: sources.map((s) => `[S${s.number}] ${s.title.slice(0, 120)}${s.title ? ' ' : ''}(${hostOf(s.url)})\n${s.content.slice(0, long ? 1200 : 350)}`).join('\n') });
   }
   // Smaller models drift into English in later rounds unless the last line reminds them.
   if (lang === 'ar') ask += '\n\nاكتب كل القيم النصية بالعربية.';
