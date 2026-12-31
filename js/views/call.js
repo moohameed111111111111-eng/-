@@ -7,7 +7,7 @@
 import { avatar, errText, h, icon, nameOf, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { lang, t } from '../i18n.js';
-import { appendHistory, buildPlan, chunkSpoken, cleanSpoken, clearHistory, deleteHistory, detectSpokenLang, edgeVoiceFor, loadHistory, memberAvailable, recognitionLangChain, sttRoute, MAX_CALL_MEMBERS } from '../call-logic.js';
+import { appendHistory, buildPlan, chunkSpoken, cleanSpoken, clearHistory, deleteHistory, detectSpokenLang, edgeVoiceFor, loadHistory, memberAvailable, recognitionLangChain, speechEntries, sttRoute, MAX_CALL_MEMBERS } from '../call-logic.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const storage = () => { try { return globalThis.localStorage; } catch { return null; } };
@@ -439,46 +439,19 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     return panel || { id: mm.member_id, role_key: mm.role_key, name_ar: mm.name_ar, name_en: mm.name_en, avatar: mm.avatar || mm.role_key, is_chair: mm.is_chair };
   }
 
-  function responseSpeechText(r) {
-    const d = r?.data || {};
-    if (r?.kind === 'proposal') {
-      const parts = [d.title, d.summary, d.proposal && d.proposal !== d.summary ? d.proposal : ''];
-      return parts.filter(Boolean).join('. ') || r.content || '';
-    }
-    if (r?.kind === 'decision') return [d.title, d.summary].filter(Boolean).join('. ') || r.content || '';
-    if (r?.kind === 'result') return [d.title, r.content].filter(Boolean).join('. ');
-    return r?.content || '';
-  }
-
+  // Entry selection lives in call-logic (speechEntries) so it is unit-testable;
+  // here we only resolve each entry to its call panel member. Failed model
+  // replies arrive as kind 'failed' entries: shown in the transcript with
+  // their reason, never spoken, never silently dropped.
   function newSpeechEntries(view, attrMember = null, cut = -1) {
-    const entries = [];
-    for (const [idx, item] of (view?.items || []).entries()) {
-      if (idx <= cut) continue;
-      if (item.type === 'chair' && item.id && !knownIds.has(item.id)) {
-        // A one-model call attributes the reply to the chosen model, in its own voice.
-        entries.push({ id: item.id, member: attrMember || speakerPanel(item), text: item.content });
-      }
-      if (item.type !== 'meeting') continue;
-      // A council call speaks each member's own first answer, then the chair's decision.
-      for (const r of item.responses || []) {
-        if (r.id && !knownIds.has(r.id) && r.status === 'ok' && r.kind === 'proposal') {
-          entries.push({ id: r.id, member: meetingMember(item, r.member_id), text: responseSpeechText(r) });
-        }
-      }
-      for (const r of item.work || []) {
-        if (r.id && !knownIds.has(r.id) && r.status === 'ok' && r.kind === 'result') {
-          entries.push({ id: r.id, member: meetingMember(item, r.member_id), text: responseSpeechText(r) });
-        }
-      }
-      // Round-robin hears every model once, in turn; the chair's written decision stays in the chat.
-      if (mode !== 'roundrobin') for (const d of item.decisions || []) {
-        const key = `decision:${d.id}`;
-        if (d.id && d.is_final && !knownIds.has(key)) {
-          entries.push({ id: key, member: meetingMember(item, d.author_member_id), text: responseSpeechText({ kind: 'decision', data: d, content: d.summary }) });
-        }
-      }
-    }
-    return entries;
+    const items = view?.items || [];
+    return speechEntries(view, { known: knownIds, mode, cut }).map((e) => {
+      const item = items[e.itemIndex];
+      const member = e.kind === 'chair'
+        ? (attrMember || speakerPanel(item)) // a one-model call attributes the reply to the chosen model, in its own voice
+        : meetingMember(item, e.memberId);
+      return { ...e, member };
+    });
   }
 
   async function speakNewItems(view, token, attrMember = null, order = null, cut = -1) {
@@ -490,11 +463,19 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     for (const entry of entries) {
       if (!open || token !== turnToken) break;
       knownIds.add(entry.id);
+      const member = entry.member?.id ? (members.find((m) => m.id === entry.member.id) || entry.member) : entry.member;
+      const who = nameOf(member) || speakerName(member || {});
+      if (entry.kind === 'failed') {
+        // The model was reached but its call failed: say so in the transcript
+        // (with the reason, like the chat run view) instead of dead silence.
+        addLine(who, t('rm.failed', { why: errText(entry.code || 'INTERNAL') }));
+        if (member) setPanel(member.id, 'disconnected');
+        continue;
+      }
       const text = cleanSpoken(entry.text);
       if (!text) continue;
-      const member = entry.member?.id ? (members.find((m) => m.id === entry.member.id) || entry.member) : entry.member;
       if (turnT.brain == null && sendStartedAt) { turnT.brain = Date.now() - sendStartedAt; paintLatency(); }
-      addLine(nameOf(member) || speakerName(member || {}), text);
+      addLine(who, text);
       await speakText(text, member);
     }
     // Everything else in this view (older rounds, notes, votes) is marked seen,
@@ -1010,6 +991,10 @@ export function pickCallSetup(members = []) {
       const ready = memberAvailable(m);
       const box = h('input', {
         type: 'checkbox', checked: chosen.has(m.id),
+        // An unavailable model stays visible (with its state) but cannot be
+        // picked: selecting it used to pass the count checks and start a
+        // call whose required voice could never answer.
+        disabled: !ready,
         onchange: () => {
           if (box.checked && chosen.size >= MAX_CALL_MEMBERS) { box.checked = false; return; }
           if (box.checked) chosen.add(m.id); else chosen.delete(m.id);

@@ -170,6 +170,54 @@ export function edgeVoiceFor({ voiceName = null, lang = 'ar', callLang = 'auto' 
     : { voice: 'ar-MA-JamalNeural', rate: '+0%', pitch: '+0Hz' };
 }
 
+// The speakable text of one meeting response/decision, as the call UI reads it.
+export function responseSpeechText(r) {
+  const d = r?.data || {};
+  if (r?.kind === 'proposal') {
+    const parts = [d.title, d.summary, d.proposal && d.proposal !== d.summary ? d.proposal : ''];
+    return parts.filter(Boolean).join('. ') || r.content || '';
+  }
+  if (r?.kind === 'decision') return [d.title, d.summary].filter(Boolean).join('. ') || r.content || '';
+  if (r?.kind === 'result') return [d.title, r.content].filter(Boolean).join('. ');
+  return r?.content || '';
+}
+
+// What one call turn must surface from a fresh chat view: speakable replies
+// (kind 'chair'/'speech') plus failures (kind 'failed', with the error code).
+// A member whose model call failed is stored by the engine as a failed
+// response; in a call it must NOT vanish silently — the transcript names the
+// member and the reason, but nothing is spoken for that entry.
+// `known` holds ids already surfaced; `cut` skips items at or before it
+// (everything up to the user's latest message). Entry member resolution
+// stays with the caller: entries carry memberId + itemIndex into view.items.
+export function speechEntries(view, { known = new Set(), mode = 'normal', cut = -1 } = {}) {
+  const entries = [];
+  for (const [idx, item] of (view?.items || []).entries()) {
+    if (idx <= cut) continue;
+    if (item.type === 'chair' && item.id && !known.has(item.id)) {
+      entries.push({ id: item.id, kind: 'chair', memberId: item.member_id || null, itemIndex: idx, text: item.content || '' });
+    }
+    if (item.type !== 'meeting') continue;
+    for (const r of item.responses || []) {
+      if (!r.id || known.has(r.id) || r.kind !== 'proposal') continue;
+      if (r.status === 'ok') entries.push({ id: r.id, kind: 'speech', memberId: r.member_id || null, itemIndex: idx, text: responseSpeechText(r) });
+      else if (r.status === 'failed') entries.push({ id: r.id, kind: 'failed', memberId: r.member_id || null, itemIndex: idx, code: r.error_code || 'INTERNAL' });
+    }
+    for (const r of item.work || []) {
+      if (!r.id || known.has(r.id) || r.kind !== 'result') continue;
+      if (r.status === 'ok') entries.push({ id: r.id, kind: 'speech', memberId: r.member_id || null, itemIndex: idx, text: responseSpeechText(r) });
+      else if (r.status === 'failed') entries.push({ id: r.id, kind: 'failed', memberId: r.member_id || null, itemIndex: idx, code: r.error_code || 'INTERNAL' });
+    }
+    if (mode !== 'roundrobin') for (const d of item.decisions || []) {
+      const key = `decision:${d.id}`;
+      if (d.id && d.is_final && !known.has(key)) {
+        entries.push({ id: key, kind: 'speech', memberId: d.author_member_id || null, itemIndex: idx, text: responseSpeechText({ kind: 'decision', data: d, content: d.summary }) });
+      }
+    }
+  }
+  return entries;
+}
+
 export function sttRoute(choice = 'auto', uiLang = 'ar') {
   const base = resolveSttLang(choice, uiLang);
   if (base === 'ar') return { model: '@cf/openai/whisper-large-v3-turbo', language: 'ar' };
