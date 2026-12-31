@@ -412,7 +412,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   }
   // how: 'debate' calls the whole council, 'task' asks the chair for a plan, 'chat' is the chair's own reply.
   // ai: 'provider|model' has that model answer alone from now on, null gives the answer back to the chair.
-  function say(id, { text, how, ai, attachments }) {
+  function say(id, { text, how, ai, attachments, members }) {
     let task = must(db.get('SELECT * FROM tasks WHERE id = ?', [id]));
     need(['debate', 'task', 'chat'].includes(how), 'SETTING_INVALID', { key: 'how' });
     if (chair.running.has(id)) throw new AppError(409, 'CHAIR_BUSY');
@@ -425,7 +425,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     if (how !== 'debate') { chair.send(task, { text, how, attachments: safeAttachments }); return chatView(id); }
     engine.assertCanStart();
     const messageId = db.tx(() => { const m = chair.record(task, text, 'question', safeAttachments); need(m, 'TEXT_REQUIRED'); return m; });
-    engine.create(task, null, null, messageId);
+    engine.create(task, null, null, messageId, Array.isArray(members) ? members.slice(0, 4).map(String) : null); // a voice call may seat a chosen few
     return chatView(id);
   }
 

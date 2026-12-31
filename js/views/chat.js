@@ -2,6 +2,7 @@ import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, host
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
 import { openLightbox } from '../work-files.js';
+import { wantsWork } from '../intent.js';
 import { t } from '../i18n.js';
 import { by, statusTag } from './common.js';
 import { codePanel } from './providers.js';
@@ -35,6 +36,7 @@ function exportChat(v) {
 // How a message is answered: by the whole council, by the chair with a plan to divide, or by the chair alone.
 const WAYS = { chat: 'message', work: 'chair' };
 const drafts = new Map(); // what was typed but not sent, per conversation
+let pendingWorkDraft = null; // a creation request moved from Chat to Work, with its attachments
 let newWay = 'chat'; let newAi = null;
 const mouse = () => matchMedia('(pointer: fine)').matches;
 
@@ -56,8 +58,11 @@ const fileKind = (f) => {
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
-function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null, callMembers = [] }) {
+function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null, callMembers = [], onRedirectWork = null }) {
   let how = way; let busy = false;
+  // Coming from Chat with a creation request: land in Work with text and files ready.
+  let preDraft = null;
+  if (key === 'new' && pendingWorkDraft) { preDraft = pendingWorkDraft; pendingWorkDraft = null; how = 'work'; }
   let attachments = []; // attached files for work mode
   const alone = () => how === 'chat' && !!ai;
   const live = () => (alone() ? !ai.blocker : est.ready >= (how === 'chat' ? 1 : est.needed));
@@ -117,23 +122,16 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     onclick: () => openImageDialog() 
   }, icon('image'));
 
-  // Voice call button: shown wherever a call can continue this conversation, with the
-  // four council bears stacked inside it so the group call is recognisable at a glance.
-  const defaultBears = [['strategist', 'olivia'], ['critic', 'ethan'], ['researcher', 'sophia'], ['engineer', 'liam']].map(([role_key, bear]) => ({ role_key, avatar: bear }));
-  const seenBears = new Set();
-  const callBears = [...(Array.isArray(callMembers) ? callMembers : []), ...defaultBears]
-    .filter((m) => m && m.enabled !== false)
-    .filter((m) => { const bearKey = m.role_key || m.avatar; if (!bearKey || seenBears.has(bearKey)) return false; seenBears.add(bearKey); return true; })
-    .slice(0, 4);
-  const callBearStack = h('span.call-bears', { 'aria-hidden': 'true' }, ...callBears.map((m) => avatar(m)));
+  // Voice call button: a small round purple headphones button beside the send key,
+  // shown in Chat only. Pressing it opens the call setup (models, mode, options).
   const workCallButton = h('button.call-btn', {
     type: 'button',
     'aria-label': t('ch.call'),
     title: t('ch.call'),
     onclick: () => { if (onStartCall) onStartCall(key); },
     style: { display: onStartCall ? '' : 'none' },
-  }, icon('phone'), callBearStack, h('span.call-label', t('ch.call')));
-  
+  }, icon('headphones'), h('span.sr', t('ch.call')));
+
   const attachList = h('div.attach-list');
   // Previews above the box, before anything is sent: image thumbnails in one
   // scrolling row (click to enlarge, × to remove) and small cards for files.
@@ -152,13 +150,14 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
         h('span.attach-meta', h('span.attach-name', f.name), h('span.attach-sub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)),
         h('button.attach-file-x', { type: 'button', 'aria-label': t('act.delete'), onclick: () => remove(f) }, '×')))) : null,
     );
-    attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
+    attachList.style.display = attachments.length ? 'flex' : 'none';
   };
   const updateAttachVisibility = () => {
-    attachWrap.style.display = how === 'work' ? '' : 'none';
+    attachWrap.style.display = ''; // Chat analyses attachments too; Work creates with them
     attachMenu.hidden = true;
-    attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
-    workCallButton.style.display = onStartCall ? '' : 'none';
+    attachList.style.display = attachments.length ? 'flex' : 'none';
+    imageButton.style.display = how === 'work' ? '' : 'none'; // generating images is Work's job
+    workCallButton.style.display = onStartCall && how === 'chat' ? '' : 'none'; // calls live in Chat only
   };
   attachList.style.display = 'none';
   
@@ -169,10 +168,18 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
       const text = box.value.trim();
       if (busy) return;
       if (text.length < 2 && !attachments.length) { fail(errText('TEXT_REQUIRED')); box.focus(); return; }
+      // Chat is for talking and analysing attachments; creating a file, image or
+      // project is Work. Move the request there with its text and attachments.
+      if (how === 'chat' && wantsWork(text)) {
+        pendingWorkDraft = { text, attachments: [...attachments] };
+        toast(t('sep.redirected'));
+        if (onRedirectWork) onRedirectWork();
+        return;
+      }
       sendButton.disabled = true;
       try {
         const payload = { text, how: how === 'work' ? 'task' : how, ...(how === 'chat' ? { ai: alone() ? ai.id : null } : {}) };
-        if (how === 'work' && attachments.length) payload.attachments = attachments;
+        if (attachments.length) payload.attachments = attachments;
         await send(payload);
         drafts.delete(key); box.value = ''; attachments = []; paintAttachments(); box.dispatchEvent(new Event('input')); drafts.delete(key);
       } catch (x) { if (x.code === 'NOT_ENOUGH_CONNECTED') { est = await get('/estimate').catch(() => est); } fail(x.code === 'NOT_ENOUGH_CONNECTED' && !live() ? t('off.unsent') : errText(x)); } finally { sendButton.disabled = false; }
@@ -242,12 +249,19 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   function paint() {
     box.placeholder = alone() ? t('way.ai.ph', { who: ai.name }) : t(`way.${how}.ph`);
   }
+  if (preDraft) {
+    attachments = Array.isArray(preDraft.attachments) ? preDraft.attachments : [];
+    box.value = preDraft.text || '';
+    box.dispatchEvent(new Event('input'));
+    paintAttachments();
+  }
   paint();
   return {
     el: h('div.dock', err, form), box, grow,
     choose, use: (text, k) => { choose(k); box.value = text; box.dispatchEvent(new Event('input')); box.setSelectionRange(text.length, text.length); },
     setWay: (k) => { how = k; if (key === 'new') newWay = k; paint(); updateAttachVisibility(); box.placeholder = t(`way.${k}.ph`); },
     set: (k, on) => { if (k !== how) { how = k; paint(); updateAttachVisibility(); } busy = on; sendButton.hidden = on; stopButton.hidden = !on; },
+    applyDraft: (d) => { if (!d) return; attachments = Array.isArray(d.attachments) ? d.attachments : []; box.value = d.text || ''; box.dispatchEvent(new Event('input')); paintAttachments(); updateAttachVisibility(); },
     fail,
   };
 }
@@ -266,29 +280,45 @@ export async function start({ go, refreshSide, boot, query }) {
   const dock = composer({
     key: 'new', est, way: newWay, ai: newAi, fix: !none, refreshSide, callMembers: boot.members,
     send: async (message) => { const v = await post('/chats', message); refreshSide(); go(`#/c/${v.id}`); },
+    onRedirectWork: () => {
+      newWay = 'work';
+      dock.setWay('work');
+      tabs.querySelectorAll('.mode-tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'work'));
+      const p = pendingWorkDraft; pendingWorkDraft = null;
+      if (p) dock.applyDraft(p);
+      dock.box.focus();
+    },
     onStartCall: openHomeCall,
   });
   const seats = boot.members.filter((m) => m.enabled);
 
   async function openHomeCall() {
     if (homeCall) return;
-    const { callView } = await import('./call.js');
+    const { callView, pickCallSetup } = await import('./call.js');
+    const setup = await pickCallSetup(seats);
+    if (!setup) return;
     homeCall = callView({
       taskId: null,
       getTaskId: () => homeTaskId,
-      members: seats,
+      members: setup.members,
       initialView: homeView,
       councilCall: true,
-      sendText: async (text) => {
-        // A call with the four bears is a council call: everyone answers, each in their own voice.
-        const payload = { text, how: 'debate' };
+      mode: setup.mode,
+      targetId: setup.targetId,
+      saveHistory: setup.saveHistory,
+      sendText: async (text, opts = {}) => {
+        const payload = { text, how: opts.how || 'debate', ...(opts.ai ? { ai: opts.ai } : {}), ...(opts.members?.length ? { members: opts.members } : {}) };
         const view = !homeTaskId ? await post('/chats', payload) : await post(`/chats/${homeTaskId}/say`, payload);
         if (!homeTaskId) homeTaskId = view.id;
         homeView = view;
         refreshSide();
         return view;
       },
-      onClose: () => { homeCallContainer.innerHTML = ''; homeCall = null; },
+      onClose: () => {
+        homeCallContainer.innerHTML = ''; homeCall = null;
+        // A one-model call leaves the conversation set to that model; hand it back.
+        if (setup.mode === 'specific' && homeTaskId && homeView?.items?.at(-1)?.type === 'chair') post(`/chats/${homeTaskId}/say`, { text: '', how: 'chat', ai: null }).catch(() => {});
+      },
     });
     homeCallContainer.appendChild(homeCall.el);
     homeCall.start();
@@ -337,7 +367,7 @@ export default async function chat({ id, every, refreshSide, query }) {
   let callOverlay = null;
   let callContainer = null;
 
-  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, callMembers: v.members, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onStartCall: openCall });
+  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, callMembers: v.members, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onRedirectWork: () => { newWay = 'work'; location.hash = '#/'; }, onStartCall: openCall });
   const quick = h('button.btn', { type: 'button', onclick: act(() => say({ text: t('ch.now.text'), how: 'task' })) }, t('ch.now'));
 
   function planCard(m) {
@@ -429,36 +459,34 @@ export default async function chat({ id, every, refreshSide, query }) {
 
   async function openCall(taskId) {
     if (callOverlay) return; // already open
-
-    const members = v.members.filter((m) => m.enabled).map((m) => ({
-      id: m.id,
-      name_ar: m.name_ar,
-      name_en: m.name_en,
-      role_key: m.role_key,
-      avatar: m.avatar || m.role_key,
-      is_chair: m.is_chair,
-    }));
-
-    const { callView } = await import('./call.js');
-    const sendText = async (text) => {
-      // A call with the four bears is a council call: everyone answers, each in their own voice.
-      const payload = { text, how: 'debate' };
-      const nv = await post(`/chats/${id}/say`, payload);
-      follow = true;
-      take(nv);
-      refreshSide();
-      toEnd();
-      return nv;
-    };
+    const { callView, pickCallSetup } = await import('./call.js');
+    // memberView rows already carry each model's provider, model and availability.
+    const pool = v.members.filter((m) => m.enabled);
+    const setup = await pickCallSetup(pool);
+    if (!setup) return;
+    const originalAi = v.ai?.id || null;
     callOverlay = callView({
       taskId: id,
-      members,
+      members: setup.members,
       initialView: v,
       councilCall: true,
-      sendText,
+      mode: setup.mode,
+      targetId: setup.targetId,
+      saveHistory: setup.saveHistory,
+      sendText: async (text, opts = {}) => {
+        const payload = { text, how: opts.how || 'debate', ...(opts.ai ? { ai: opts.ai } : {}), ...(opts.members?.length ? { members: opts.members } : {}) };
+        const nv = await post(`/chats/${id}/say`, payload);
+        follow = true;
+        take(nv);
+        refreshSide();
+        toEnd();
+        return nv;
+      },
       onClose: () => {
         if (callContainer) callContainer.innerHTML = '';
         callOverlay = null;
+        // A one-model call leaves the conversation set to that model; restore the previous setting.
+        if (setup.mode === 'specific' && v.items?.at(-1)?.type === 'chair') post(`/chats/${id}/say`, { text: '', how: 'chat', ai: originalAi }).catch(() => {});
       },
     });
 
