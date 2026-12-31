@@ -37,7 +37,10 @@ function raceTimeout(promise, ms) {
 export async function api(method, path, body, opts = {}) {
   const timeoutMs = opts?.timeoutMs || 0;
   const [p, qs = ''] = path.split('?');
-  if (direct) {
+  // opts.server forces the deployed server even when the in-page core is
+  // active. Edge TTS needs Node's https transport, which only the server
+  // has — the browser core would decline it and the caller falls back.
+  if (direct && !opts?.server) {
     const r = await raceTimeout(direct.handle({ method, path: `/api${p}`, query: Object.fromEntries(new URLSearchParams(qs)), body: body ?? {} }), timeoutMs);
     if (r.status >= 400) throw new ApiError(r.status, r.json.error);
     return r.json;
