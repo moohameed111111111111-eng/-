@@ -302,10 +302,20 @@ function paintWorkDrawer() {
 function closeWorkDrawer() { if (wcDrawerState) wcDrawerState.wrap.hidden = true; }
 
 // The empty screen: a greeting, the box, and one example of each way.
-const findAi = async (id) => (id ? (await get('/ais')).flatMap((p) => p.models.map((m) => ({ ...m, blocker: p.blocker || m.blocker, until: p.until }))).find((m) => m.id === id) || null : null);
+// Auxiliary lookups degrade instead of blanking the page: a failed estimate
+// or model list must never turn the home screen into the INTERNAL error
+// card. The composer then simply reports nobody ready until a send retries.
+const EMPTY_ESTIMATE = { members: [], ready: 0, needed: 2, reason: null, search: null, tight: [] };
+const estimateOrEmpty = () => get('/estimate').catch(() => ({ ...EMPTY_ESTIMATE }));
+const findAi = async (id) => {
+  if (!id) return null;
+  try {
+    return (await get('/ais')).flatMap((p) => p.models.map((m) => ({ ...m, blocker: p.blocker || m.blocker, until: p.until }))).find((m) => m.id === id) || null;
+  } catch { return null; }
+};
 
 export async function start({ go, refreshSide, boot, query }) {
-  const [est, picked] = await Promise.all([get('/estimate'), findAi(query.ai || newAi?.id)]);
+  const [est, picked] = await Promise.all([estimateOrEmpty(), findAi(query.ai || newAi?.id)]);
   if (query.ai) { history.replaceState(null, '', '#/'); if (picked) newWay = 'chat'; }
   newAi = picked;
   // Check if any chat provider is available (via server proxy or local key)
@@ -387,7 +397,7 @@ export async function start({ go, refreshSide, boot, query }) {
 }
 
 export default async function chat({ id, every, refreshSide, query }) {
-  let [v, est, picked] = await Promise.all([get(`/chats/${id}`), get('/estimate'), findAi(query.ai)]); // eslint-disable-line prefer-const
+  let [v, est, picked] = await Promise.all([get(`/chats/${id}`), estimateOrEmpty(), findAi(query.ai)]); // eslint-disable-line prefer-const
   if (query.ai) history.replaceState(null, '', `#/c/${id}`);
   const wayNow = () => (picked ? 'chat' : nextWay(v));
   const log = h('div.chat-log', { role: 'log', 'aria-label': t('ch.log'), 'aria-live': 'off' });

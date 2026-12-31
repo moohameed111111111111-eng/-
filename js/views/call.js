@@ -53,6 +53,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   let turnToken = 0; // bumped on interrupt: queued speech and polls from older turns stop
   let turnCount = 0; // completed user turns, used to rotate round-robin speaking order
   let voicePaused = false;
+  let edgeDead = false; // Edge TTS failed once in this call: device voices from then on (no repeated dead air per reply)
   let camStream = null;
   let forceRecorder = false; // browser recognition kept failing: stay on server transcription
   let langChain = recognitionLangChain(callLang, lang());
@@ -271,15 +272,28 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   // Device-voice TTS for Arabic/French replies: the server voices are English
   // only, so an Arabic reply read by them would be gibberish. Each member
   // keeps a distinct pitch (the two female voices higher, the male lower).
-  function speakDevice(text, member, replyLang, token, onStart = null) {
+  async function speakDevice(text, member, replyLang, token, onStart = null) {
+    if (!('speechSynthesis' in window)) return false;
+    if (token !== turnToken || !open) return false;
+    // Android Chrome often starts with an empty voice list and fills it in
+    // asynchronously; speaking before the Arabic voice arrives is dropped
+    // silently by the engine. Wait briefly for the list, then pick by lang.
+    try {
+      if (!window.speechSynthesis.getVoices().length) {
+        await Promise.race([
+          new Promise((res) => window.speechSynthesis.addEventListener?.('voiceschanged', res, { once: true })),
+          wait(1200),
+        ]);
+      }
+    } catch { /* fall through: the lang tag alone still guides engines */ }
+    if (token !== turnToken || !open) return false;
     return new Promise((resolve) => {
-      if (!('speechSynthesis' in window)) { resolve(false); return; }
-      if (token !== turnToken || !open) { resolve(false); return; }
       const u = new SpeechSynthesisUtterance(text);
       u.lang = replyLang === 'ar' ? (callLang === 'ar-MA' ? 'ar-MA' : 'ar-SA') : 'fr-FR';
       try {
         const voices = window.speechSynthesis.getVoices();
-        const v = voices.find((x) => x.lang?.toLowerCase().startsWith(replyLang))
+        const v = voices.find((x) => x.lang?.toLowerCase() === u.lang.toLowerCase())
+          || voices.find((x) => x.lang?.toLowerCase().startsWith(replyLang))
           || voices.find((x) => x.lang?.toLowerCase().startsWith(u.lang.split('-')[0]));
         if (v) u.voice = v;
       } catch { /* voices load async; the lang tag alone still guides engines */ }
@@ -331,16 +345,22 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   };
   const clearDraft = () => { draftEl?.remove(); draftEl = null; };
 
-  async function speakWithServer(text, member, token, onStart = null, edge = null) {
+  async function speakWithServer(text, member, token, onStart = null, edge = null, attempts = 3) {
     // On a weak connection the voice clip may not arrive first time: retry a few
-    // times with backoff. The words stay in the transcript either way.
+    // times with backoff. The words stay in the transcript either way. Edge
+    // calls pass attempts=1: their failures (service refused) are not fixed
+    // by immediate retries, and the device voice should start at once.
     while (voicePaused && open && token === turnToken) await wait(150);
     if (!open || token !== turnToken) return false;
-    for (let attempt = 1; attempt <= 3 && open && token === turnToken; attempt++) {
+    for (let attempt = 1; attempt <= attempts && open && token === turnToken; attempt++) {
       try {
+        // Edge voices are synthesised by the deployed server even when the
+        // in-page core is active (the browser cannot run its transport):
+        // `server: true` forces the /api route instead of the local core.
         const r = await post('/audio/speak', edge
           ? { provider: 'edge', model: edge.voice, text, rate: edge.rate, pitch: edge.pitch }
-          : { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) }, { timeoutMs: 30000 });
+          : { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) },
+          { timeoutMs: 30000, ...(edge ? { server: true } : {}) });
         if (!r.audio) { const e = new Error('no audio'); e.status = 0; e.code = 'NETWORK'; throw e; }
         if (!open || token !== turnToken) return false;
         while (voicePaused && open && token === turnToken) await wait(150);
@@ -359,7 +379,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
         });
         return true;
       } catch (e) {
-        if (!open || token !== turnToken || attempt === 3 || !isTransient(e)) return false;
+        if (!open || token !== turnToken || attempt === attempts || !isTransient(e)) return false;
         statusEl.textContent = t('call.net.retry', { n: attempt });
         await wait(Math.min(800 * 2 ** (attempt - 1), 4000));
       }
@@ -378,7 +398,9 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       void startBargeMonitor();
       // Sentence-chunked playback: the first sentence is synthesised and
       // spoken while the rest follows, instead of waiting for one big clip.
-      let edgeDead = false; // server Edge voice failed once: device voices for the rest of this reply
+      // `edgeDead` lives on the call, not the reply: once Edge has failed,
+      // later replies go straight to the device voice instead of paying
+      // the same failed round-trip (and dead air) every single time.
       for (const chunk of chunkSpoken(clean)) {
         if (!open || token !== turnToken) break;
         while (voicePaused && open && token === turnToken) await wait(120);
@@ -395,7 +417,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
           // Free server-side Edge voice first (consistent on every device);
           // the device voice is only the fallback when the service fails.
           const ev = edgeVoiceFor({ voiceName: serverVoiceFor(member), lang: replyLang, callLang });
-          played = await speakWithServer(chunk, member, token, markVoice, ev);
+          played = await speakWithServer(chunk, member, token, markVoice, ev, 1);
           if (!played && open && token === turnToken) {
             edgeDead = true;
             played = await speakDevice(chunk, member, replyLang, token, markVoice);

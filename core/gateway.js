@@ -96,7 +96,10 @@ export class Gateway {
     if (cap != null) remaining = Math.min(remaining ?? Infinity, Math.max(0, cap - used));
     // The provider's own count, when it has one, also includes what the account used outside this app.
     const account = parseJson(row?.account);
-    const told = account?.tokens && dayKey(providerId, account.checkedAt) === dayKey(providerId, this.now()) ? account.tokens : null;
+    // checkedAt must be a real time: older stored account shapes may carry
+    // tokens without it, and dayKey() on an invalid time throws RangeError,
+    // which used to turn /estimate (and bootstrap quotas) into INTERNAL 500s.
+    const told = account?.tokens && Number.isFinite(account.checkedAt) && dayKey(providerId, account.checkedAt) === dayKey(providerId, this.now()) ? account.tokens : null;
     // It is read every ten minutes at most, so what this app has used since then is added to it.
     const since = told ? this.db.get('SELECT COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0) AS n FROM call_logs WHERE provider_id = ? AND at >= ?', [providerId, account.checkedAt]).n : 0;
     const tokensUsed = Math.max((u?.tokens_in || 0) + (u?.tokens_out || 0), (told?.used || 0) + since);

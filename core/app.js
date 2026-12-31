@@ -10,7 +10,11 @@ import { AppError, clean, modelName, parseJson, uid, looksBinary, displayText } 
 import { assertPublicUrl, botBlockReason, htmlToReadable, parseDuckResults, proxyAssetHeaders, proxyErrorHtml, proxyHeaders, rewriteCssForProxy, rewriteHtmlForProxy } from './web.js';
 import { fetchPublicPage, fetchPublicRaw } from './browse.js';
 import { createCloudPc } from './cloudpc.js';
-import { edgeSynthesize } from './edge-tts.js';
+// NOTE: edge-tts.js is deliberately NOT imported here. The browser host runs
+// this same core inside the page (browser-host.js), and edge-tts needs Node's
+// https/Buffer — a static import would fail the whole browser module graph,
+// strand the device's own chats/keys, and dump the app onto an ephemeral
+// server database. It is loaded lazily in the /audio/speak route instead.
 
 export const APP_VERSION = '2.0.0';
 
@@ -506,6 +510,10 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     if (provider === 'edge') {
       let audioBuf;
       try {
+        // Lazy on purpose (see the import note at the top): inside the
+        // browser host this rejects on node:https, which the call UI turns
+        // into its device-voice fallback; on the server it synthesises.
+        const { edgeSynthesize } = await import('./edge-tts.js');
         audioBuf = await edgeSynthesize({ text, voice: model, rate, pitch });
       } catch {
         throw new AppError(502, 'EDGE_TTS_FAILED');
