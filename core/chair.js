@@ -43,7 +43,7 @@ export class Chair {
     const safeAttachments = Array.isArray(attachments) ? attachments : [];
     const fileEmbed = safeAttachments.length ? '\n\n' + safeAttachments.map((f) => {
       const c = typeof f.content === 'string' ? f.content : '';
-      if (String(f.type || '').startsWith('image/') || c.startsWith('data:image/')) return `[Image: ${f.name}]`;
+      if (String(f.type || '').startsWith('image/') || c.startsWith('data:image/')) return f.text ? `[Image: ${f.name}]\n${f.text}` : `[Image: ${f.name}]`;
       if (looksBinary(c) || c.startsWith('data:')) return `[File: ${f.name}]`;
       return `[File: ${f.name}]\n${c}`;
     }).join('\n\n') : '';

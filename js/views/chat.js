@@ -1,5 +1,6 @@
 import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
 import { get, post } from '../api.js';
+import { isImageFile, readAnyFile } from '../read-file.js';
 import { t } from '../i18n.js';
 import { by, statusTag } from './common.js';
 import { codePanel } from './providers.js';
@@ -38,23 +39,19 @@ const mouse = () => matchMedia('(pointer: fine)').matches;
 
 // Uploaded files have no size or count limit: images are shown as pictures,
 // other files by name, type and size.
-const isImageFile = (f) => String(f?.type || '').startsWith('image/') || String(f?.content || '').startsWith('data:image/');
-const IMAGE_TYPE_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon' };
-// Some phones/browsers report no (or a wrong) MIME type for gallery photos: trust the extension too,
-// otherwise the picture would be read as text and its bytes would flood the message.
-const imageTypeOf = (file) => {
-  if (file.type?.startsWith('image/')) return file.type;
-  const ext = String(file.name || '').split('.').pop()?.toLowerCase();
-  return IMAGE_TYPE_BY_EXT[ext] || '';
-};
 const fmtSize = (bytes) => {
   const n = Number(bytes) || 0;
   if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
   if (n >= 1024) return `${Math.round(n / 1024)} KB`;
   return `${n} B`;
 };
-const fileKind = (f) => (String(f?.type || '').split('/')[1] || '').toUpperCase();
-const readAsDataUrl = (file) => new Promise((resolve, reject) => { const r = new FileReader(); r.onloadend = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+const fileKind = (f) => {
+  const name = String(f?.name || '');
+  const ext = name.split('.').pop()?.toUpperCase();
+  if (ext && ext !== name.toUpperCase() && ext.length <= 5 && /^[A-Z0-9]+$/.test(ext)) return ext;
+  const sub = String(f?.type || '').split('/')[1] || '';
+  return (sub.length <= 6 ? sub : '').toUpperCase();
+};
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
@@ -81,16 +78,13 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   const stopButton = h('button.send.halt', { type: 'button', hidden: true, 'aria-label': t('ch.stop'), title: t('ch.stop'), onclick: act(() => stop()) }, icon('stop'));
   
   // File attachment for work mode
-  const fileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,.txt,.md,.csv,.json,.xml,.html,.css,.js,.py,.java,.c,.cpp,.go,.rs,.php,.rb,.sql,.sh,.yml,.yaml,.ini,.tsv', multiple: true, hidden: true, onchange: async () => {
+  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => {
     const files = Array.from(fileInput.files || []);
     fileInput.value = '';
     for (const file of files) {
-      const imageType = imageTypeOf(file);
       try {
-        let content = imageType ? await readAsDataUrl(file) : await file.text();
-        let type = file.type?.startsWith('image/') ? file.type : (imageType || file.type || 'text/plain');
-        if (!imageType && content.includes('\u0000')) { content = ''; type = 'application/octet-stream'; }
-        attachments.push({ name: file.name, content, type, size: file.size });
+        const r = await readAnyFile(file);
+        attachments.push({ name: file.name, size: file.size, ...r });
       } catch { fail(t('call.error')); }
     }
     paintAttachments();

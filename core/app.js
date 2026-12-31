@@ -27,7 +27,8 @@ function attachOf(f) {
     if (!type.startsWith('image/')) type = 'application/octet-stream';
   }
   const size = Math.floor(Number(f?.size) || 0);
-  return { name: clean(f?.name, 200), content: clean(content, 2000000000), type, size: size > 0 ? size : 0 };
+  const text = typeof f?.text === 'string' ? clean(f.text, 2000000) : '';
+  return { name: clean(f?.name, 200), content: clean(content, 2000000000), type, size: size > 0 ? size : 0, ...(text ? { text } : {}) };
 }
 const DEFAULT_SETTINGS = { language: 'ar', theme: 'dark' };
 const SETTING_RULES = {
