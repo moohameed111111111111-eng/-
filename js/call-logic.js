@@ -145,6 +145,31 @@ export function resolveSttLang(choice = 'auto', uiLang = 'ar') {
   return uiLang === 'ar' ? 'ar' : uiLang === 'fr' ? 'fr' : 'en';
 }
 
+// Microsoft Edge neural voices (free server-side TTS). Members keep their
+// established characters: the two female voices (asteria/luna) stay female,
+// the two male voices stay male. A Moroccan Darija call uses the ar-MA pair;
+// default Arabic mixes MA/EG/SA voices so members sound distinct.
+export function edgeVoiceFor({ voiceName = null, lang = 'ar', callLang = 'auto' } = {}) {
+  const female = voiceName === 'asteria' || voiceName === 'luna';
+  const second = voiceName === 'luna' || voiceName === 'apollo';
+  if (lang === 'fr') {
+    return female
+      ? { voice: 'fr-FR-DeniseNeural', rate: second ? '+4%' : '+0%', pitch: second ? '+3Hz' : '+0Hz' }
+      : { voice: 'fr-FR-HenriNeural', rate: second ? '+3%' : '+0%', pitch: second ? '-2Hz' : '+0Hz' };
+  }
+  if (callLang === 'ar-MA') {
+    return female
+      ? { voice: 'ar-MA-MounaNeural', rate: second ? '+4%' : '-2%', pitch: second ? '+6Hz' : '+0Hz' }
+      : { voice: 'ar-MA-JamalNeural', rate: second ? '+3%' : '-2%', pitch: second ? '-3Hz' : '+0Hz' };
+  }
+  if (female) return second
+    ? { voice: 'ar-EG-SalmaNeural', rate: '+3%', pitch: '+2Hz' }
+    : { voice: 'ar-MA-MounaNeural', rate: '+0%', pitch: '+0Hz' };
+  return second
+    ? { voice: 'ar-SA-HamedNeural', rate: '+2%', pitch: '-2Hz' }
+    : { voice: 'ar-MA-JamalNeural', rate: '+0%', pitch: '+0Hz' };
+}
+
 export function sttRoute(choice = 'auto', uiLang = 'ar') {
   const base = resolveSttLang(choice, uiLang);
   if (base === 'ar') return { model: '@cf/openai/whisper-large-v3-turbo', language: 'ar' };
