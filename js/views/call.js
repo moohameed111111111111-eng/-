@@ -63,6 +63,13 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   // user (STT), waiting for the first answer (brain), first voice audio.
   let listenStartedAt = 0; let firstInterimAt = 0; let sendStartedAt = 0; let lastSttMs = null;
   let turnT = { stt: null, brain: null, voice: null };
+  let lastHeard = ''; let recError = false;
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => { try { window.speechSynthesis.getVoices(); } catch { /* voices ready */ } }, { once: true });
+    }
+  } catch { /* device voice unavailable */ }
   let paintPauseBtn = () => {};
   const transcriptLines = []; // kept only so an opted-in saved record can include them
 
@@ -168,7 +175,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     for (const m of members) setPanel(m.id, memberAvailable(m) ? 'waiting' : 'disconnected');
   };
   const paintListening = () => {
-    listenStartedAt = Date.now(); firstInterimAt = 0;
+    listenStartedAt = Date.now(); firstInterimAt = 0; lastHeard = ''; recError = false;
     userPanel.className = 'call-user-strip state-listening';
     userBadge.className = 'member-state state-listening';
     userBadge.textContent = t('call.state.listening');
@@ -280,12 +287,39 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       u.pitch = member ? ((voiceName === 'asteria' || voiceName === 'luna') ? 1.15 : 0.85) : 1;
       u.rate = 1;
       currentUtterance = u;
-      u.onstart = () => onStart?.();
-      u.onend = () => { if (currentUtterance === u) currentUtterance = null; resolve(true); };
-      u.onerror = () => { if (currentUtterance === u) currentUtterance = null; resolve(false); };
-      window.speechSynthesis.speak(u);
+      let settled = false;
+      let started = false;
+      let startTimer = null;
+      let capTimer = null;
+      const done = (v) => {
+        if (settled) return;
+        settled = true;
+        if (startTimer) clearTimeout(startTimer);
+        if (capTimer) clearTimeout(capTimer);
+        if (currentUtterance === u) currentUtterance = null;
+        resolve(v);
+      };
+      u.onstart = () => { started = true; onStart?.(); };
+      u.onend = () => done(true);
+      u.onerror = () => done(false);
+      try { window.speechSynthesis.cancel(); } catch { /* start with an empty queue */ }
+      try { window.speechSynthesis.speak(u); } catch { done(false); return; }
       if (voicePaused) { try { window.speechSynthesis.pause(); } catch { /* resume later */ } }
-      setTimeout(() => resolve(true), 20000); // never stall a turn on a silent engine
+      // Some Android engines drop the utterance silently when its voices were
+      // not loaded yet (no start/end/error events ever fire): fail fast so the
+      // turn ends honestly instead of holding the call in dead air.
+      const armStartCheck = () => {
+        startTimer = setTimeout(() => {
+          if (settled || started) return;
+          if (voicePaused) { armStartCheck(); return; }
+          try { window.speechSynthesis.cancel(); } catch { /* already gone */ }
+          done(false);
+        }, 2500);
+      };
+      armStartCheck();
+      // If speech started but the end event is lost, finish after the
+      // estimated speaking time instead of stalling the call.
+      capTimer = setTimeout(() => { if (started) done(true); }, Math.min(45000, Math.max(8000, text.length * 110 + 4000)));
     });
   }
 
@@ -487,7 +521,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   async function submitText(text) {
     const finalText = String(text || '').trim();
     if (!finalText || !open) return;
-    if (busy) { interruptTurn(); await stopPromise; } // a new question cuts the voice short, and the server abandons that generation
+    if (busy) { interruptTurn(); await Promise.race([stopPromise, wait(2500)]); } // cut the voice short; never hang this turn on the stop request
     const token = ++turnToken;
     busy = true;
     stopListening();
@@ -663,12 +697,13 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
           let sum = 0; for (const v of data) { const n = (v - 128) / 128; sum += n * n; }
           const rms = Math.sqrt(sum / data.length);
           const now = Date.now();
-          // Learn the room noise floor in the first 400ms, then listen at 3x
-          // that floor (clamped) so quiet and noisy rooms both stop cleanly.
-          if (now - started < 400) minRms = Math.min(minRms, rms);
-          thr = Math.max(0.018, Math.min(0.07, (Number.isFinite(minRms) ? minRms : 0.008) * 3));
+          // Learn the room floor only from quiet samples in the first 400ms:
+          // if the user starts speaking instantly, their voice must not raise
+          // the floor and then never cross it. Then listen at 3x the floor.
+          if (now - started < 400 && rms < 0.04) minRms = Math.min(minRms, rms);
+          thr = Math.max(0.015, Math.min(0.06, (Number.isFinite(minRms) ? minRms : 0.006) * 3));
           if (rms > thr) { heard = true; lastLoud = now; }
-          if ((heard && now - lastLoud > 1500) || now - started > 25000) { try { recorder.stop(); } catch { /* already stopped */ } }
+          if ((heard && now - lastLoud > 1200) || now - started > 25000) { try { recorder.stop(); } catch { /* already stopped */ } }
         }, 120);
       }
     } catch { /* without level monitoring the take stops from the mic button */ }
@@ -681,8 +716,9 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     recognition.interimResults = true;
     recognition.continuous = false;
     recognition.onresult = (e) => {
-      let interim = ''; let final = '';
-      for (const r of e.results) { if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript; }
+      let interim = ''; let final = ''; let heard = '';
+      for (const r of e.results) { heard += r[0].transcript; if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript; }
+      lastHeard = heard;
       if (interim) {
         if (!firstInterimAt) firstInterimAt = Date.now();
         setDraft(interim);
@@ -693,11 +729,13 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
         lastSttMs = firstInterimAt ? Date.now() - firstInterimAt : null;
         listening = false;
         paintMic();
+        lastHeard = '';
         submitText(final);
       }
     };
     recognition.onerror = (e) => {
       const code = e.error || '';
+      recError = true;
       listening = false;
       paintMic();
       if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -727,7 +765,13 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     recognition.onend = () => {
       listening = false;
       paintMic();
-      if (!busy) { clearDraft(); scheduleListening(recNetFailures ? Math.min(1200 * recNetFailures, 5000) : 300); } // silence ended this turn: listen again
+      if (!busy) {
+        // Some engines end the session after a natural pause without ever
+        // delivering a final result; submit what was heard instead of
+        // silently discarding the whole utterance.
+        if (!recError && lastHeard.trim()) { const heardText = lastHeard; lastHeard = ''; submitText(heardText); return; }
+        clearDraft(); scheduleListening(recNetFailures ? Math.min(1200 * recNetFailures, 5000) : 300); // silence ended this turn: listen again
+      }
     };
     try { recognition.start(); } catch {
       listening = false;
