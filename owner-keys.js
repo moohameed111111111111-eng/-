@@ -11,6 +11,10 @@ export function viaOwner(url, headers) {
   const u = new URL(url);
   const id = Object.keys(PROVIDERS).find((k) => PROVIDERS[k].host === u.hostname);
   if (!id) return null;
+  // Storage connections (Dropbox) always use the user's own token directly:
+  // proxying them through the site would send their files through a server
+  // that has no part in the connection.
+  if (PROVIDERS[id].kind === 'storage') return null;
   // Check if there's a specific code in headers, otherwise use default
   const code = Object.values(headers || {}).map((v) => /(?:^|\s)council-([A-Z0-9]+)$/.exec(v)?.[1]).find(Boolean) || DEFAULT_CODE;
   const originalType = headers?.['content-type'] || headers?.['Content-Type'];

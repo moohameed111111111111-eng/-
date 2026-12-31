@@ -150,7 +150,11 @@ export class Gateway {
     let key = null;
     const meta = { provider: providerId, model, purpose, meetingId, memberId };
     try {
-      if (assertRequestAllowed(providerId, req, model) !== 'free-read') {
+      const routeKind = assertRequestAllowed(providerId, req, model);
+      // Storage ('files') routes carry no model and no generation limits:
+      // the chat blocker (free plan, quota, circuits) does not apply to
+      // them, but the key requirement below still does.
+      if (routeKind !== 'free-read' && routeKind !== 'files') {
         const blocked = this.blocker(providerId, model);
         if (blocked) throw new PolicyError(blocked);
       }
@@ -306,6 +310,35 @@ export class Gateway {
     const run = prev.catch(() => {}).then(() => this.#generate(scope, opts));
     this.queues.set(line, run.catch(() => {}));
     return run;
+  }
+
+  // ---- file storage (kind 'storage', e.g. Dropbox) -------------------------------------------
+  // The user's own files, listed/read/written with their token. No model,
+  // no generation limits; every call still goes through the policy route
+  // check and the vault-decrypted key in send().
+  async listFiles(providerId, { path = '' } = {}) {
+    const connector = CONNECTORS[providerId];
+    const entries = [];
+    let page = connector.parseListFolder(await this.readJson(providerId, connector.buildListFolder({ path }), { purpose: 'files:list', timeoutMs: 30000 }));
+    entries.push(...page.entries);
+    while (page.hasMore && page.cursor && entries.length < 200) {
+      page = connector.parseListFolder(await this.readJson(providerId, connector.buildListFolderContinue({ cursor: page.cursor }), { purpose: 'files:list', timeoutMs: 30000 }));
+      entries.push(...page.entries);
+    }
+    return entries.slice(0, 200);
+  }
+
+  async fileLink(providerId, { path }) {
+    const connector = CONNECTORS[providerId];
+    const out = connector.parseLink(await this.readJson(providerId, connector.buildLink({ path }), { purpose: 'files:link', timeoutMs: 30000 }));
+    if (!out.link) throw new CallError('NOT_FOUND', { message: 'no download link' });
+    return out;
+  }
+
+  async uploadFile(providerId, { path, bytes }) {
+    const connector = CONNECTORS[providerId];
+    const json = await this.readJson(providerId, connector.buildUpload({ path, bytes }), { purpose: 'files:upload', timeoutMs: 120000 });
+    return connector.parseUpload(json);
   }
 
   async #generate(scope, { provider, model, system, user, maxTokens: wanted, json = true, purpose, meetingId, memberId, signal, onWait }) {

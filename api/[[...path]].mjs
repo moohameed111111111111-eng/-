@@ -13,7 +13,7 @@ import { GET as aiGet, POST as aiPost } from './ai.mjs';
 export const config = { maxDuration: 60 };
 
 const envKey = (id) => process.env[`AI_KEY_${id.toUpperCase()}`]?.trim();
-const providerByHost = Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [p.host, id]));
+const providerByHost = Object.fromEntries(Object.entries(PROVIDERS).flatMap(([id, p]) => [[p.host, id], ...(p.hosts || []).map((hh) => [hh, id])]));
 
 function makeDb() {
   const raw = new DatabaseSync(':memory:');
