@@ -256,17 +256,6 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
         steps.push({ step: 'search', ok: true, text: title, latency: r.latency });
         return { steps, provider: providerView(id) };
       }
-      if (PROVIDERS[id].kind === 'storage') {
-        // File storage has no models to list or reply to prove: the account
-        // lookup plus one real folder listing is the honest connection test.
-        const info = await gateway.refreshAccount(id);
-        steps.push({ step: 'key', ok: true }, { step: 'account', ok: true, plan: info?.plan || PROVIDERS[id].name });
-        const started = now();
-        const entries = await gateway.listFiles(id, { path: '' });
-        save('ok', null, info?.name || info?.email || '');
-        steps.push({ step: 'files', ok: true, count: entries.length, text: entries[0]?.name || '', latency: now() - started });
-        return { steps, provider: providerView(id) };
-      }
       // Reading the model list and account costs nothing on any provider.
       if (connector.keyInfo) {
         const info = await gateway.refreshAccount(id);
@@ -862,40 +851,6 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     db.run('DELETE FROM circuits WHERE scope = ?', [`${id}|*`]);
     db.run('UPDATE providers SET no_billing_ack_at = NULL WHERE id = ? AND shared = 0', [id]);
     return providerView(id);
-  });
-
-  // File storage (Dropbox): browse the user's own folders, open a file via a
-  // short-lived download link, and upload into the current folder. Storage
-  // only — these never touch models, members, or generation limits.
-  const storageFail = (err) => {
-    if (err instanceof CallError) throw new AppError(502, err.code, { message: err.detail?.message || '' });
-    throw err;
-  };
-  const storageId = (p) => {
-    const id = providerId(p);
-    need(PROVIDERS[id].kind === 'storage', 'NOT_FOUND');
-    return id;
-  };
-  on('GET', '/providers/:id/files', async ({ p, q }) => {
-    const id = storageId(p);
-    try { return { entries: await gateway.listFiles(id, { path: String(q.path || '').slice(0, 1000) }) }; }
-    catch (err) { storageFail(err); }
-  });
-  on('GET', '/providers/:id/files/link', async ({ p, q }) => {
-    const id = storageId(p);
-    need(String(q.path || '').length > 0, 'MISSING_PARAMS');
-    try { return await gateway.fileLink(id, { path: String(q.path).slice(0, 1000) }); }
-    catch (err) { storageFail(err); }
-  });
-  on('POST', '/providers/:id/files/upload', async ({ p, body }) => {
-    const id = storageId(p);
-    const name = clean(String(body.name || ''), 255).split(/[/\\]/).pop().trim().replace(/^\.+/, '');
-    need(name.length > 0 && typeof body.content === 'string' && body.content.length > 0, 'MISSING_PARAMS');
-    need(body.content.length <= 34_000_000, 'TOO_LARGE'); // ~25MB decoded, matches the picker cap
-    const folder = String(body.path || '').replace(/\/+$/, '').slice(0, 900);
-    const bytes = Uint8Array.from(atob(body.content), (c) => c.charCodeAt(0));
-    try { return await gateway.uploadFile(id, { path: `${folder}/${name}`, bytes }); }
-    catch (err) { storageFail(err); }
   });
 
   // Every model the connected providers offer for free, for picking one to talk to.
