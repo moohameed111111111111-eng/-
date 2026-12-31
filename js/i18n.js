@@ -2,7 +2,7 @@ const D = {
   // navigation
   'nav.debate': ['النقاش والاعتراضات', 'Debate & objections'], 'nav.decisions': ['القرارات والنتائج', 'Decisions & results'],
   'nav.members': ['أعضاء المجلس', 'Council members'], 'nav.api': ['مفاتيح API', 'API keys'], 'nav.monitor': ['الاستخدام', 'Usage'],
-  'nav.settings': ['الإعدادات', 'Settings'],
+  'nav.settings': ['الإعدادات', 'Settings'], 'nav.browser': ['المتصفح', 'Browser'],
   'act.theme': ['تبديل الوضع الداكن والفاتح', 'Switch dark and light'], 'act.lang': ['English', 'العربية'],
   'act.cancel': ['إلغاء', 'Cancel'], 'act.save': ['حفظ', 'Save'], 'act.delete': ['حذف', 'Delete'], 'act.retry': ['إعادة المحاولة', 'Try again'],
   'act.resume': ['استئناف النقاش', 'Resume the debate'], 'act.show': ['إظهار المفتاح', 'Show key'], 'act.hide': ['إخفاء المفتاح', 'Hide key'],
@@ -11,6 +11,22 @@ const D = {
   // files written in a reply
   'file.download': ['تنزيل الملف', 'Download file'], 'file.preview': ['معاينة', 'Preview'], 'file.chars': ['حرف', 'characters'],
   'file.bytes': ['بايت', 'bytes'], 'file.making': ['جارٍ إنشاء الملف…', 'Creating the file…'],
+
+  // built-in browser
+  'br.open': ['افتح المتصفح', 'Open the browser'],
+  'br.sub': ['تصفح الويب داخل التطبيق، واقرأ أي صفحة ثم ناقشها مع المجلس.', 'Browse the web inside the app, read any page, then discuss it with the council.'],
+  'br.placeholder': ['اكتب عنوان موقع أو كلمات للبحث…', 'Type a site address or search words…'],
+  'br.go': ['فتح', 'Open'], 'br.back': ['رجوع', 'Back'], 'br.forward': ['تقدّم', 'Forward'], 'br.reload': ['تحديث', 'Reload'],
+  'br.bookmark': ['حفظ في المحفوظات', 'Bookmark'], 'br.bookmarked': ['حُفظ في المحفوظات', 'Bookmarked'], 'br.unbookmarked': ['أُزيل من المحفوظات', 'Removed from bookmarks'],
+  'br.external': ['فتح في المتصفح الخارجي', 'Open externally'],
+  'br.live': ['عرض حي', 'Live view'], 'br.reader': ['نص الصفحة', 'Page text'],
+  'br.liveNote': ['بعض المواقع تمنع العرض داخل التطبيقات وتظهر فارغة؛ عندها جرّب وضع «نص الصفحة».', 'Some sites block in-app display and look blank; try Page text mode.'],
+  'br.searching': ['يبحث في الويب…', 'Searching the web…'], 'br.results': ['النتائج', 'Results'], 'br.noResults': ['لا نتائج مطابقة. جرّب كلمات أخرى.', 'No matching results. Try other words.'],
+  'br.loading': ['يقرأ الصفحة…', 'Reading the page…'], 'br.empty': ['لم يُعثر على نص مقروء في هذه الصفحة.', 'No readable text found on this page.'],
+  'br.links': ['روابط الصفحة', 'Page links'], 'br.quick': ['روابط سريعة', 'Quick links'], 'br.history': ['السجل', 'History'], 'br.bookmarks': ['المحفوظات', 'Bookmarks'],
+  'br.noHistory': ['لا زيارات بعد. اكتب عنوان موقع في الأعلى للبدء.', 'No visits yet. Type a site address above to start.'],
+  'br.ask': ['اسأل المجلس عن هذه الصفحة', 'Ask the council about this page'],
+  'br.askText': ['ناقش معي هذه الصفحة من الويب: {title} ({url}). النص الكامل مرفق كملف.', 'Discuss this web page with me: {title} ({url}). Its full text is attached as a file.'],
 
   // connection
   'conn.none': ['لا يوجد اتصال بنموذج', 'No model connected'], 'conn.quota': ['انتهت حصة اليوم المجانية', 'Today\'s free allowance is used up'], 'conn.some': ['الأعضاء المتصلون: {n} من {max}', 'Members connected: {n} of {max}'], 'conn.offline': ['الخادم المحلي متوقف', 'Local server is off'],
@@ -164,6 +180,8 @@ const D = {
   'code.STORAGE_BLOCKED': ['المتصفح يمنع حفظ البيانات. اخرج من التصفح الخفي أو اسمح للموقع بالتخزين.', 'The browser blocks saving data. Leave private browsing or allow storage for this site.'],
   'code.UNSAVED': ['تعذّر حفظ آخر التغييرات في المتصفح. صدّر بياناتك من التفضيلات، ثم فرّغ مساحة.', 'The latest changes could not be saved in the browser. Export your data from Preferences, then free some space.'],
   'code.LOGIN_WRONG': ['الرمز غير صحيح.', 'Wrong code.'], 'code.LOGIN_WAIT': ['محاولات كثيرة. انتظر دقيقة.', 'Too many attempts. Wait a minute.'], 'code.SERVER_OFFLINE': ['الخادم المحلي لا يستجيب. تأكد أن نافذة التشغيل مفتوحة.', 'The local server is not responding. Check that its window is still open.'], 'code.INTERNAL': ['حدث خطأ غير متوقع.', 'Something unexpected went wrong.'],
+  'code.WEB_URL_BLOCKED': ['هذا الرابط محلي أو غير مسموح.', 'This address is local or not allowed.'], 'code.WEB_URL_INVALID': ['الرابط غير صحيح.', 'Invalid address.'],
+  'code.WEB_FETCH_FAILED': ['تعذّر تحميل هذه الصفحة.', 'This page could not be loaded.'], 'code.WEB_EMPTY': ['هذه الصفحة لا تحتوي على نص مقروء.', 'This page has no readable text.'],
 
   // ---- new: timestamps, export, pin, shortcuts ----
   'act.pin': ['تثبيت', 'Pin'], 'act.unpin': ['إلغاء التثبيت', 'Unpin'], 'act.pinned': ['مثبّت', 'Pinned'],
