@@ -281,6 +281,7 @@ export async function start({ go, refreshSide, boot, query }) {
       tabs,
       dock.el,
       homeCallContainer,
+      h('div.row', { style: { justifyContent: 'center' } }, h('a.btn', { href: '#/browser' }, icon('globe'), t('br.open'))),
       none ? h('div.connect', boot.shared && codePanel(boot.shared.on, { go }), h('a.btn', { class: boot.shared ? '' : 'primary', href: '#/api' }, icon('api'), t('off.key')))
         : h('ul.ideas', { 'aria-label': t('ideas.label') }, Object.keys(WAYS).map((k) => h('li', h('button', { type: 'button', onclick: () => dock.use(t(`idea.${k}`), k) }, icon(WAYS[k]), h('span', h('b', t(`way.${k}`)), t(`idea.${k}`)))))),
     ],

@@ -8,12 +8,13 @@ import { decision, decisions } from './views/decisions.js';
 import members from './views/members.js';
 import providers from './views/providers.js';
 import monitor from './views/monitor.js';
+import browser from './views/browser.js';
 import { nf, settings } from './views/settings.js';
 
 const ROUTES = [
   [/^\/?$/, home, 'home'], [/^\/c\/([\w-]+)$/, chat, 'chat'],
   [/^\/decisions$/, decisions, 'decisions'], [/^\/decisions\/([\w-]+)$/, decision, 'decisions'], [/^\/debate$/, debate, 'decisions'],
-  [/^\/ais$/, ais, 'ais'], [/^\/join\/([\w-]+)$/, join, 'ais'],
+  [/^\/ais$/, ais, 'ais'], [/^\/browser$/, browser, 'browser'], [/^\/join\/([\w-]+)$/, join, 'ais'],
   [/^\/members$/, members, 'members'], [/^\/api$/, providers, 'api'], [/^\/monitor$/, monitor, 'monitor'], [/^\/settings$/, settings, 'settings'],
   [/^\/meetings\/([\w-]+)$/, oldSession], [/^\/chair\/([\w-]+)$/, oldTask], [/^\/new(?:\/([\w-]+))?$/, oldTask], [/^\/(?:meetings|history|more)$/, oldTask],
 ];
@@ -131,6 +132,7 @@ function shell() {
     h('div.side-head', h('a.brand', { href: '#/', 'aria-label': 'AI Council' }, h('img', { src: '/icons/icon.svg', alt: '', width: 32, height: 32 }), h('b', 'AI Council')), iconButton('panel', t('side.close'), () => setSide(false, { focus: true }), { class: 'closer' })),
     h('a.nav.new', { href: '#/', 'data-nav': 'home' }, icon('compose'), t('chat.new')),
     nav('ais', '#/ais', 'bot', t('nav.ais')),
+    nav('browser', '#/browser', 'globe', t('nav.browser')),
     nav('decisions', '#/decisions', 'decisions', t('nav.decisions')),
     h('div.find', icon('search'), search),
     list,

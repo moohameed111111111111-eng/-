@@ -335,6 +335,17 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
 .file iframe { width: 100%; height: 340px; border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-top: .5rem; }
 .file .filepv pre { max-height: 360px; overflow: auto; margin-top: .5rem; }
 
+/* built-in browser */
+.browserbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.browser-omnibox { flex: 1; display: flex; align-items: center; gap: 8px; min-width: min(300px, 100%); border: 1px solid var(--line-strong); border-radius: 8px; padding-inline: 12px; background: transparent; }
+.browser-omnibox input { flex: 1; min-height: 44px; border: 0; background: transparent; color: var(--ink); font: inherit; min-width: 0; }
+.browser-omnibox input:focus { outline: none; }
+.browserbar .bookmarked { color: var(--link); }
+.browser-frame { width: 100%; height: min(72vh, 900px); border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.browser-results, .browser-list, .browser-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.browser-result { justify-content: flex-start; text-align: start; height: auto; min-height: 0; }
+.reader-text { display: grid; gap: 12px; line-height: 1.9; max-width: 75ch; }
+
 /* ---- file attachments in work mode ---- */
 .attach-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
 .attach-item { display: inline-flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-size: .82rem; }
