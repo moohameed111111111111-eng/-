@@ -1,6 +1,7 @@
 import { ICONS } from './icons.js';
 import { lang, t } from './i18n.js';
 import { fileNameOf, isPage, mimeOf } from './files.js';
+import { buildFile } from './make-file.js';
 
 // A page is shown by preview.html, which has its own, looser policy; this frame has no access to the council.
 function previewFrame(name, body) {
@@ -15,8 +16,10 @@ function previewFrame(name, body) {
 }
 
 // A file the reply wrote: a card with a preview (pages run sandboxed, with no access to the app) and a download.
+// Binary formats (docx, pdf, xlsx, apk, ...) are built into real file bytes first.
 export function fileCard(name, body) {
-  const url = URL.createObjectURL(new Blob([body], { type: `${mimeOf(name)};charset=utf-8` }));
+  const link = h('a.btn.quiet', icon('download'), t('file.download'));
+  const size = h('span.muted.small', t('file.making'));
   const preview = h('details.filepv');
   preview.append(h('summary', t('file.preview')));
   preview.addEventListener('toggle', () => {
@@ -25,8 +28,19 @@ export function fileCard(name, body) {
       ? previewFrame(name, body)
       : h('pre', { dir: 'ltr', tabindex: '0' }, h('code', body)));
   });
-  return h('figure.file', h('figcaption', h('strong', name), ' ', h('span.muted.small', `${body.length.toLocaleString()} ${t('file.chars')}`)),
-    h('div.filebar', h('a.btn.quiet', { href: url, download: name }, icon('download'), t('file.download'))), preview);
+  (async () => {
+    try {
+      const built = await buildFile(name, body);
+      const bytes = built?.bytes ?? new TextEncoder().encode(body);
+      const url = URL.createObjectURL(new Blob([bytes], { type: built?.mime || `${mimeOf(name)};charset=utf-8` }));
+      link.href = url;
+      link.download = name;
+      size.textContent = `${bytes.length.toLocaleString()} ${t('file.bytes')}`;
+      link.addEventListener('click', () => setTimeout(() => URL.revokeObjectURL(url), 4000), { once: true });
+    } catch { size.textContent = ''; }
+  })();
+  return h('figure.file', h('figcaption', h('strong', name), ' ', size),
+    h('div.filebar', link), preview);
 }
 
 // h('div.panel', { onclick }, 'text', node, [nodes]) — text is always inserted as text, never as HTML.

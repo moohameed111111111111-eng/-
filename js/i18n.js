@@ -10,6 +10,7 @@ const D = {
 
   // files written in a reply
   'file.download': ['تنزيل الملف', 'Download file'], 'file.preview': ['معاينة', 'Preview'], 'file.chars': ['حرف', 'characters'],
+  'file.bytes': ['بايت', 'bytes'], 'file.making': ['جارٍ إنشاء الملف…', 'Creating the file…'],
 
   // connection
   'conn.none': ['لا يوجد اتصال بنموذج', 'No model connected'], 'conn.quota': ['انتهت حصة اليوم المجانية', 'Today\'s free allowance is used up'], 'conn.some': ['الأعضاء المتصلون: {n} من {max}', 'Members connected: {n} of {max}'], 'conn.offline': ['الخادم المحلي متوقف', 'Local server is off'],

@@ -165,7 +165,7 @@ export function workPrompt(kind, ctx, maxInputTokens) {
   const identity = lang === 'ar'
     ? `اسمك بالإنجليزية: ${member.name_en}. أعضاء المجلس الآخرون: ${others.join('، ')}.`
     : `Your English name is "${member.name_en}". The other council members: ${others.join(', ')}.`;
-  const system = [identity, member.persona, WORKER[lang], WEB[lang][sources.length ? 'some' : 'none']].filter(Boolean).join('\n\n');
+  const system = [identity, member.persona, WORKER[lang], (kind === 'work' || kind === 'result') ? FILE_NOTE[lang] : null, WEB[lang][sources.length ? 'some' : 'none']].filter(Boolean).join('\n\n');
   const budget = maxInputTokens - estimateTokens(system);
   const head = clipToTokens([
     `# ${t.task}: ${task.title}`, `${t.today}: ${ctx.today}`,
