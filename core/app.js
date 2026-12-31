@@ -514,7 +514,10 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
         // browser host this rejects on node:https, which the call UI turns
         // into its device-voice fallback; on the server it synthesises.
         const { edgeSynthesize } = await import('./edge-tts.js');
-        audioBuf = await edgeSynthesize({ text, voice: model, rate, pitch });
+        // Short bound on purpose: call chunks are <=140 chars and normally
+        // synthesise in well under a second once connected. A hung upstream
+        // must fall back to the device voice quickly, not stall the reply.
+        audioBuf = await edgeSynthesize({ text, voice: model, rate, pitch, timeoutMs: 9000 });
       } catch {
         throw new AppError(502, 'EDGE_TTS_FAILED');
       }

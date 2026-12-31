@@ -289,7 +289,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     if (token !== turnToken || !open) return false;
     return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = replyLang === 'ar' ? (callLang === 'ar-MA' ? 'ar-MA' : 'ar-SA') : 'fr-FR';
+      u.lang = replyLang === 'ar' ? (callLang === 'ar-MA' ? 'ar-MA' : 'ar-SA') : replyLang === 'fr' ? 'fr-FR' : 'en-US';
       try {
         const voices = window.speechSynthesis.getVoices();
         const v = voices.find((x) => x.lang?.toLowerCase() === u.lang.toLowerCase())
@@ -345,13 +345,17 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   };
   const clearDraft = () => { draftEl?.remove(); draftEl = null; };
 
-  async function speakWithServer(text, member, token, onStart = null, edge = null, attempts = 3) {
+  // Fetching a server voice clip is split from playing it so the NEXT chunk
+  // can be synthesised while the current one plays. Synthesis is a network
+  // round-trip (~hundreds of ms to seconds); serialising fetch→play→fetch
+  // put that latency between every pair of sentences as dead air.
+  async function fetchServerClip(text, member, token, edge = null, attempts = 3) {
     // On a weak connection the voice clip may not arrive first time: retry a few
     // times with backoff. The words stay in the transcript either way. Edge
     // calls pass attempts=1: their failures (service refused) are not fixed
     // by immediate retries, and the device voice should start at once.
     while (voicePaused && open && token === turnToken) await wait(150);
-    if (!open || token !== turnToken) return false;
+    if (!open || token !== turnToken) return null;
     for (let attempt = 1; attempt <= attempts && open && token === turnToken; attempt++) {
       try {
         // Edge voices are synthesised by the deployed server even when the
@@ -362,29 +366,34 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
           : { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) },
           { timeoutMs: 30000, ...(edge ? { server: true } : {}) });
         if (!r.audio) { const e = new Error('no audio'); e.status = 0; e.code = 'NETWORK'; throw e; }
-        if (!open || token !== turnToken) return false;
-        while (voicePaused && open && token === turnToken) await wait(150);
-        if (!open || token !== turnToken) return false;
-        await new Promise((resolve, reject) => {
-          const a = new Audio(r.audio);
-          currentAudio = a;
-          const done = (fn) => (value) => { if (currentAudio === a) currentAudio = null; if (audioStop === finish) audioStop = null; fn(value); };
-          const finish = done(resolve);
-          audioStop = finish; // interruptTurn() resolves playback immediately
-          a.onended = done(resolve);
-          a.onerror = done(reject);
-          onStart?.(); // first-audio moment: synthesis latency ends here
-          a.play().catch(done(reject));
-          if (voicePaused) { try { a.pause(); } catch { /* not playing yet */ } }
-        });
-        return true;
+        return r.audio;
       } catch (e) {
-        if (!open || token !== turnToken || attempt === attempts || !isTransient(e)) return false;
+        if (!open || token !== turnToken || attempt === attempts || !isTransient(e)) return null;
         statusEl.textContent = t('call.net.retry', { n: attempt });
         await wait(Math.min(800 * 2 ** (attempt - 1), 4000));
       }
     }
-    return false;
+    return null;
+  }
+
+  async function playServerClip(audio, token, onStart = null) {
+    while (voicePaused && open && token === turnToken) await wait(150);
+    if (!open || token !== turnToken) return false;
+    try {
+      await new Promise((resolve, reject) => {
+        const a = new Audio(audio);
+        currentAudio = a;
+        const done = (fn) => (value) => { if (currentAudio === a) currentAudio = null; if (audioStop === finish) audioStop = null; fn(value); };
+        const finish = done(resolve);
+        audioStop = finish; // interruptTurn() resolves playback immediately
+        a.onended = done(resolve);
+        a.onerror = done(reject);
+        onStart?.(); // first-audio moment: synthesis latency ends here
+        a.play().catch(done(reject));
+        if (voicePaused) { try { a.pause(); } catch { /* not playing yet */ } }
+      });
+      return true;
+    } catch { return false; }
   }
 
   function speakText(text, member) {
@@ -396,32 +405,46 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       if (!open || token !== turnToken) return;
       if (member) setPanel(member.id, 'speaking', clean);
       void startBargeMonitor();
-      // Sentence-chunked playback: the first sentence is synthesised and
-      // spoken while the rest follows, instead of waiting for one big clip.
+      // Sentence-chunked playback, pipelined: the first sentence is
+      // synthesised and spoken while the NEXT sentence is already being
+      // synthesised in the background, so synthesis latency hides under
+      // playback instead of sitting between sentences as dead air.
       // `edgeDead` lives on the call, not the reply: once Edge has failed,
       // later replies go straight to the device voice instead of paying
       // the same failed round-trip (and dead air) every single time.
-      for (const chunk of chunkSpoken(clean)) {
+      const chunks = chunkSpoken(clean);
+      const modeOf = () => (replyLang === 'en' ? 'aura' : (edgeDead ? 'device' : 'edge'));
+      const beginFetch = (i) => {
+        const mode = modeOf();
+        if (mode === 'device' || i >= chunks.length) return null;
+        const edge = mode === 'edge' ? edgeVoiceFor({ voiceName: serverVoiceFor(member), lang: replyLang, callLang }) : null;
+        return { mode, promise: fetchServerClip(chunks[i], member, token, edge, mode === 'edge' ? 1 : 3) };
+      };
+      let pending = beginFetch(0);
+      for (let i = 0; i < chunks.length; i++) {
         if (!open || token !== turnToken) break;
         while (voicePaused && open && token === turnToken) await wait(120);
         if (!open || token !== turnToken) break;
         const chunkStart = Date.now();
         speakingSince = chunkStart;
         const markVoice = () => { if (turnT.voice == null) { turnT.voice = Date.now() - chunkStart; paintLatency(); } };
-        let played;
-        if (replyLang === 'en') {
-          played = await speakWithServer(chunk, member, token, markVoice);
-        } else if (edgeDead) {
-          played = await speakDevice(chunk, member, replyLang, token, markVoice);
-        } else {
-          // Free server-side Edge voice first (consistent on every device);
-          // the device voice is only the fallback when the service fails.
-          const ev = edgeVoiceFor({ voiceName: serverVoiceFor(member), lang: replyLang, callLang });
-          played = await speakWithServer(chunk, member, token, markVoice, ev, 1);
+        const chunk = chunks[i];
+        let played = false;
+        if (pending) {
+          const job = pending;
+          const audio = await job.promise;
+          if (audio && open && token === turnToken) {
+            pending = beginFetch(i + 1); // next synthesis starts BEFORE this clip plays
+            played = await playServerClip(audio, token, markVoice);
+          }
           if (!played && open && token === turnToken) {
-            edgeDead = true;
+            if (job.mode === 'edge') { edgeDead = true; pending = null; }
+            else if (!audio) pending = beginFetch(i + 1); // aura fetch failed: start the next fetch now, overlapping the device fallback below
             played = await speakDevice(chunk, member, replyLang, token, markVoice);
           }
+        } else {
+          played = await speakDevice(chunk, member, replyLang, token, markVoice);
+          pending = beginFetch(i + 1);
         }
         markVoice();
         if (!played && open && token === turnToken) { statusEl.textContent = t('call.audioFailed'); break; }
@@ -493,8 +516,8 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     // A full council debate can take a few minutes. `?rev=` keeps polls tiny on a
     // weak connection, and failed polls never drop the call: we keep the last
     // known view and keep trying while the call is open.
-    for (let i = 0; i < 400 && open && token === turnToken && view?.busy; i++) {
-      await wait(1500);
+    for (let i = 0; i < 600 && open && token === turnToken && view?.busy; i++) {
+      await wait(1000); // was 1500ms: first-audio latency includes up to one poll interval
       const currentTaskId = getTaskId ? getTaskId() : taskId;
       if (!currentTaskId) break;
       try {
@@ -943,6 +966,10 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     statusEl.textContent = t('call.active');
     resetPanels();
     autoListen = true;
+    // Warm the deployed serverless function now: Edge TTS (and server STT)
+    // run there even in browser-host mode, and a cold start landing in the
+    // middle of the first reply feels like seconds of dead air. Best effort.
+    get('/bootstrap', { server: true }).catch(() => {});
     void startListening(); // hands-free: the call starts listening straight away
   }
 
