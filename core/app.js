@@ -189,6 +189,12 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       objections: objectionRows('WHERE o.meeting_id = ?', [id]),
       searches: db.all('SELECT * FROM searches WHERE meeting_id = ? ORDER BY created_at, rowid', [id]),
       sources: db.all('SELECT id, search_id, number, url, title, content FROM sources WHERE meeting_id = ? ORDER BY number', [id]),
+      // Files the owner attached before this work: names/sizes for the files panel
+      // (image thumbnails ride along like the chat thread already sends them).
+      uploads: work ? db.all(`SELECT attachments FROM brief_messages WHERE task_id = ? AND author = 'user' AND created_at <= ? ORDER BY created_at, rowid LIMIT 10`, [m.task_id, m.created_at])
+        .flatMap((r) => parseJson(r.attachments, []))
+        .filter((f) => f && f.name)
+        .map((f) => ({ name: f.name, type: f.type || '', size: f.size || 0, content: String(f.type || '').startsWith('image/') ? f.content : '' })) : [],
       decisions: db.all('SELECT * FROM decisions WHERE meeting_id = ? ORDER BY version', [id]).map(decisionView),
     };
   }

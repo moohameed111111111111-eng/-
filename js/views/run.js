@@ -2,6 +2,7 @@ import { act, arrange, avatar, cited, citedNumbers, copyButton, dirOf, errText, 
 import { post } from '../api.js';
 import { t } from '../i18n.js';
 import { by, hasSearch, outcomeText, searchBody, sourceItem, splitSources } from './common.js';
+import { collectCreated, filesPanel, outputsSection, workContent } from '../work-files.js';
 import { decisionMarkdown } from './decisions.js';
 
 // One debate or one divided task inside a conversation: the steps the council took, then its answer.
@@ -27,10 +28,12 @@ export function runView(first, { onchange }) {
   const progressBar = h('div.work-progress');
   const progressLabel = h('div.work-progress-label');
   const progressWrap = h('div', { style: 'margin: 8px 0' }, progressLabel, progressBar);
+  const filesBox = h('div'); // files in play while the agents work (uploads + what they created)
+  const createdCache = new Map();
   const log = fold('steps-log', line, steps);
   const el = h('section.run', { 'aria-label': t(work ? 'rn.work' : 'rn.debate') },
     h('span.who.table', h('img', { src: '/icons/icon.svg', alt: '', width: 38, height: 38 })), h('div.by', h('b', t('rn.council')), status),
-    h('div.run-body', work ? progressWrap : null, log.el, notice, answer));
+    h('div.run-body', work ? progressWrap : null, work ? filesBox : null, log.el, notice, answer));
 
   // A section that follows the work until the reader touches it.
   function fold(cls, head, body) {
@@ -111,7 +114,9 @@ export function runView(first, { onchange }) {
   }
 
   // ---- divided work ---------------------------------------------------------------------------
-  const text = (r) => [rich(r.content, m.sources), r.data?.unfinished && h('p.small.muted', t('wk.unfinished')), r.data?.continued && h('p.small.muted', t('wk.continued')), r.data?.cut && h('p.small.muted', t('wk.cut', { n: r.data.cut }))];
+  // Work replies: prose stays rich text, but file blocks become proper cards
+  // and generated images a gallery, credited to the member who wrote them.
+  const text = (r) => [...workContent(r.content, { by: member(r.member_id), sources: m.sources }), r.data?.unfinished && h('p.small.muted', t('wk.unfinished')), r.data?.continued && h('p.small.muted', t('wk.continued')), r.data?.cut && h('p.small.muted', t('wk.cut', { n: r.data.cut }))];
 
   function part(p) {
     const replies = m.work.filter((r) => r.part_id === p.id);
@@ -146,6 +151,7 @@ export function runView(first, { onchange }) {
       h('h2', r.data.title), text(r),
       r.data.remark && h('div.check', h('h3', t('wk.check')), rich(r.data.remark, m.sources)),
       by(r, h('span.small.muted', `${t('wk.joined')}: ${nameOf(member(r.member_id))}`)),
+      outputsSection(r.content, { by: member(r.member_id) }),
       citedNumbers(r.content).size > 0 && m.sources.length > 0 && h('div', h('h3', t('ws.title')), h('ul.sources', m.sources.map(sourceItem))),
       h('footer.tools', copyButton(md), h('button.btn.quiet.tool', { type: 'button', onclick: () => saveText(`council-result-${m.number}.md`, md(), 'text/markdown') }, icon('download'), t('act.download')))));
   }
@@ -184,6 +190,18 @@ export function runView(first, { onchange }) {
         h('span', t('prog.parts', { done: Math.min(done, total), total })),
         running ? h('span', t('prog.stage', { name: t(`sg.${stage}`) })) : null);
       progressWrap.hidden = total === 0;
+    }
+    if (work) {
+      const createdOf = (r) => {
+        if (!createdCache.has(r.id)) createdCache.set(r.id, collectCreated([r], (mid) => member(mid)));
+        return createdCache.get(r.id);
+      };
+      const entries = [
+        ...(m.uploads || []).map((f) => ({ name: f.name, by: null, status: 'received', size: f.size })),
+        ...m.work.flatMap(createdOf),
+      ];
+      const panel = filesPanel(entries);
+      filesBox.replaceChildren(...(panel ? [panel] : []));
     }
     log.set(running || HALTED.includes(m.status), still);
     status.hidden = running || m.status === 'completed'; status.textContent = t(`st.${m.status}`); status.className = `state small ${m.status === 'failed' ? 'bad' : 'warn'}`;

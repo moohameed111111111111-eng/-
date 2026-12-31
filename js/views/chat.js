@@ -1,6 +1,7 @@
 import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, hostOf, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
+import { openLightbox } from '../work-files.js';
 import { t } from '../i18n.js';
 import { by, statusTag } from './common.js';
 import { codePanel } from './providers.js';
@@ -89,7 +90,24 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     }
     paintAttachments();
   }});
-  const attachButton = h('button.attach-btn', { type: 'button', 'aria-label': t('ch.attach'), title: t('ch.attach'), onclick: () => fileInput.click() }, icon('plus'));
+  // Work composer: one (+) button opens a small menu — images, one file, or several files.
+  const attachMenu = h('div.attach-menu', { hidden: true },
+    h('button', { type: 'button', onclick: () => pickFiles('image/*', true) }, icon('eye'), ' ', t('attach.images')),
+    h('button', { type: 'button', onclick: () => pickFiles('', false) }, icon('clip'), ' ', t('attach.one')),
+    h('button', { type: 'button', onclick: () => pickFiles('', true) }, icon('plus'), ' ', t('attach.many')));
+  function pickFiles(accept, multiple) {
+    fileInput.accept = accept;
+    fileInput.multiple = multiple;
+    attachMenu.hidden = true;
+    fileInput.click();
+  }
+  const attachButton = h('button.attach-btn', { type: 'button', 'aria-label': t('ch.attach'), title: t('ch.attach'), onclick: () => { attachMenu.hidden = !attachMenu.hidden; } }, icon('plus'));
+  const attachWrap = h('span.attach-wrap', attachButton, attachMenu);
+  const closeAttachMenu = (e) => {
+    if (!attachWrap.isConnected) { document.removeEventListener('click', closeAttachMenu); return; }
+    if (!attachMenu.hidden && !attachWrap.contains(e.target)) attachMenu.hidden = true;
+  };
+  document.addEventListener('click', closeAttachMenu);
   
   // Image generation button
   const imageButton = h('button.attach-btn', { 
@@ -117,15 +135,28 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   }, icon('phone'), callBearStack, h('span.call-label', t('ch.call')));
   
   const attachList = h('div.attach-list');
+  // Previews above the box, before anything is sent: image thumbnails in one
+  // scrolling row (click to enlarge, × to remove) and small cards for files.
   const paintAttachments = () => {
-    attachList.replaceChildren(...attachments.map((f, i) => h('span.attach-item',
-      isImageFile(f) ? h('img.attach-thumb', { src: f.content, alt: f.name }) : null,
-      h('span.attach-meta', h('span.attach-name', f.name), h('span.attach-sub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)),
-      h('button', { type: 'button', onclick: () => { attachments.splice(i, 1); paintAttachments(); } }, '×'))));
+    const images = attachments.filter(isImageFile);
+    const files = attachments.filter((f) => !isImageFile(f));
+    const remove = (f) => { const i = attachments.indexOf(f); if (i >= 0) { attachments.splice(i, 1); paintAttachments(); } };
+    const imgItems = images.map((f) => ({ src: f.content, name: f.name }));
+    attachList.replaceChildren(
+      images.length ? h('div.attach-imgs', images.map((f, i) => h('span.attach-thumb-wrap',
+        h('button.attach-thumb-btn', { type: 'button', 'aria-label': f.name, title: f.name, onclick: () => openLightbox(imgItems, i) },
+          h('img.attach-thumb2', { src: f.content, alt: f.name })),
+        h('button.attach-thumb-x', { type: 'button', 'aria-label': t('act.delete'), onclick: () => remove(f) }, '×')))) : null,
+      files.length ? h('div.attach-files', files.map((f) => h('span.attach-file',
+        h('span.attach-file-tile', String(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()),
+        h('span.attach-meta', h('span.attach-name', f.name), h('span.attach-sub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)),
+        h('button.attach-file-x', { type: 'button', 'aria-label': t('act.delete'), onclick: () => remove(f) }, '×')))) : null,
+    );
     attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
   };
   const updateAttachVisibility = () => {
-    attachButton.style.display = how === 'work' ? '' : 'none';
+    attachWrap.style.display = how === 'work' ? '' : 'none';
+    attachMenu.hidden = true;
     attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
     workCallButton.style.display = onStartCall ? '' : 'none';
   };
@@ -146,7 +177,7 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
         drafts.delete(key); box.value = ''; attachments = []; paintAttachments(); box.dispatchEvent(new Event('input')); drafts.delete(key);
       } catch (x) { if (x.code === 'NOT_ENOUGH_CONNECTED') { est = await get('/estimate').catch(() => est); } fail(x.code === 'NOT_ENOUGH_CONNECTED' && !live() ? t('off.unsent') : errText(x)); } finally { sendButton.disabled = false; }
     },
-  }, h('label.sr', { for: 'say' }, t('ch.label')), box, attachList, h('div.composer-row', attachButton, imageButton, workCallButton, fileInput, h('span.grow'), sendButton, stopButton));
+  }, h('label.sr', { for: 'say' }, t('ch.label')), box, attachList, h('div.composer-row', attachWrap, imageButton, workCallButton, fileInput, h('span.grow'), sendButton, stopButton));
 
   // Show attach button only in work mode
   updateAttachVisibility();

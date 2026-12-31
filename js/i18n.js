@@ -11,6 +11,18 @@ const D = {
   // files written in a reply
   'file.download': ['تنزيل الملف', 'Download file'], 'file.preview': ['معاينة', 'Preview'], 'file.chars': ['حرف', 'characters'],
   'file.bytes': ['بايت', 'bytes'], 'file.making': ['جارٍ إنشاء الملف…', 'Creating the file…'],
+  // work files & outputs (Work only; chat keeps its own cards)
+  'wkf.outputs': ['المخرجات', 'Outputs'], 'wkf.files': ['ملفات المهمة', 'Task files'],
+  'wkf.images': ['الصور', 'Images'], 'wkf.docs': ['المستندات', 'Documents'], 'wkf.slides': ['العروض التقديمية', 'Presentations'],
+  'wkf.sheets': ['الجداول', 'Spreadsheets'], 'wkf.other': ['ملفات أخرى', 'Other files'],
+  'wkf.count': ['{n} ملف', '{n} files'], 'wkf.createdBy': ['أنشأه {who}', 'Created by {who}'],
+  'wkf.ready': ['تم الإنشاء', 'Ready'], 'wkf.failed': ['تعذر إنشاء الملف', 'Could not create the file'],
+  'wkf.received': ['تم الاستلام', 'Received'], 'wkf.made': ['أُنشئ', 'Created'],
+  'wkf.open': ['فتح', 'Open'], 'wkf.copyLink': ['نسخ الرابط', 'Copy link'], 'wkf.copied': ['نُسخ الرابط', 'Link copied'],
+  'wkf.noPreview': ['لا معاينة لهذا النوع هنا — نزّله أو افتحه لعرضه.', 'No preview for this type here — download or open it to view.'],
+  'wkf.grid': ['شبكة', 'Grid'], 'wkf.list': ['قائمة', 'List'], 'wkf.zoom': ['تكبير/تصغير', 'Zoom'],
+  'wkf.desc': ['ملف من مخرجات العمل', 'A work output file'],
+  'attach.images': ['إضافة صور', 'Add images'], 'attach.one': ['إضافة ملف', 'Add a file'], 'attach.many': ['إضافة ملفات متعددة', 'Add multiple files'],
 
   // built-in browser
   'br.open': ['افتح المتصفح', 'Open the browser'],

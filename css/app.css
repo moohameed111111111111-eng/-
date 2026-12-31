@@ -372,6 +372,65 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
 .attach-item button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px; }
 .attach-item button:hover { color: var(--err); }
 .attach-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; flex: none; }
+/* work composer attachments: (+) menu and compact previews */
+.attach-list { flex-direction: column; align-items: flex-start; }
+.attach-wrap { position: relative; display: inline-flex; }
+.attach-menu { position: absolute; bottom: calc(100% + 8px); inset-inline-start: 0; z-index: 50; display: grid; min-width: 215px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); padding: 6px; }
+.attach-menu[hidden] { display: none; }
+.attach-menu button { display: flex; align-items: center; gap: 8px; background: none; border: 0; color: var(--ink); font: inherit; padding: 9px 10px; border-radius: 8px; cursor: pointer; text-align: start; }
+.attach-menu button:hover { background: var(--raised); }
+.attach-imgs { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; padding: 4px 2px; scrollbar-width: thin; }
+.attach-thumb-wrap { position: relative; flex: 0 0 auto; }
+.attach-thumb-btn { border: 0; padding: 0; background: none; cursor: zoom-in; line-height: 0; border-radius: 10px; }
+.attach-thumb2 { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.attach-thumb-x { position: absolute; top: -7px; inset-inline-end: -7px; width: 21px; height: 21px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); cursor: pointer; line-height: 1; font-size: .85rem; padding: 0; }
+.attach-thumb-x:hover { color: var(--bad); }
+.attach-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.attach-file { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; background: var(--surface); max-width: 270px; }
+.attach-file-tile { flex: 0 0 auto; font-size: .62rem; font-weight: 700; color: var(--link); border: 1px solid var(--line-strong); border-radius: 6px; padding: 3px 5px; }
+.attach-file-x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px; }
+.attach-file-x:hover { color: var(--bad); }
+/* work file cards, gallery, outputs and files panel */
+.wkf-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 12px; margin: 8px 0; display: grid; gap: 8px; }
+.wkf-card.compact { margin: 0; }
+.wkf-head { display: flex; gap: 10px; align-items: flex-start; }
+.wkf-tile { flex: 0 0 auto; width: 52px; height: 52px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--raised); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: .72rem; color: var(--link); overflow: hidden; }
+.wkf-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wkf-tile.mini { width: 36px; height: 36px; font-size: .56rem; }
+.wkf-card.compact .wkf-tile { width: 44px; height: 44px; }
+.wkf-meta { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.wkf-name { font-weight: 600; overflow-wrap: anywhere; }
+.wkf-desc { margin: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.wkf-by { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--muted); }
+.wkf-by img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; }
+.wkf-status { flex: 0 0 auto; font-size: .72rem; border-radius: 999px; padding: 2px 8px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; }
+.wkf-status.ok, .wkf-status.done { color: var(--ok); border-color: var(--ok); }
+.wkf-status.failed { color: var(--bad); border-color: var(--bad); }
+.wkf-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wkf-preview summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: var(--link); }
+.wkf-preview-body { margin-top: 8px; }
+.wkf-preview-img { max-width: 100%; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.wkf-pdf { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 10px; background: #fff; display: block; }
+.wkf-page { width: 100%; height: 380px; border: 1px solid var(--line); border-radius: 10px; background: #fff; display: block; }
+.wkf-code { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--bg); font-size: .82rem; margin: 0; }
+.wk-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 8px 0; }
+.wk-thumb { padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: none; cursor: zoom-in; line-height: 0; }
+.wk-thumb img { width: 100%; height: 110px; object-fit: cover; display: block; }
+.wk-gallery.large .wk-thumb img { height: 150px; }
+.wkf-outputs { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; display: grid; gap: 8px; }
+.wkf-out-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; align-items: start; }
+.wkf-out-list { display: grid; gap: 6px; }
+.wkf-group > h4 { margin: 12px 0 6px; }
+.wkf-files > h5 { margin: 10px 0 6px; }
+.wkf-frows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.wkf-frow { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; background: var(--surface); }
+.lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(5, 10, 8, .88); display: flex; align-items: center; justify-content: center; padding: 14px; }
+.lightbox-box { width: min(1100px, 100%); max-height: 94vh; display: grid; gap: 8px; }
+.lightbox-bar { display: flex; align-items: center; gap: 6px; color: #e8eee9; }
+.lightbox-cap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightbox-img-wrap { overflow: auto; border-radius: 12px; text-align: center; }
+.lightbox-img { max-width: 100%; max-height: 76vh; border-radius: 12px; cursor: zoom-in; }
+.lightbox-img.zoomed { transform: scale(1.9); cursor: zoom-out; max-width: none; }
 .attach-meta { display: inline-flex; flex-direction: column; line-height: 1.2; min-width: 0; }
 .attach-name { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach-sub { font-size: .68rem; color: var(--muted); }
