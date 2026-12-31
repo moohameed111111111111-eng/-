@@ -16,6 +16,28 @@ export class AppError extends Error {
 
 export const clean = (v, max) => String(v ?? '').replace(/\u0000/g, '').trim().slice(0, max);
 
+// True when text is really binary bytes read as text (control characters / replacement glyphs):
+// such content must never reach the chat transcript or a prompt.
+export const looksBinary = (v) => {
+  const s = String(v ?? '').slice(0, 4000);
+  if (!s) return false;
+  let bad = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    if ((c < 32 && c !== 9 && c !== 10 && c !== 13) || (c >= 127 && c < 160) || c === 0xfffd) bad += 1;
+  }
+  return bad > 4 && bad / s.length > 0.01;
+};
+
+// A stored message whose file was once read as text can carry binary garbage (or a raw
+// data URL) after its '[File: name]' line. Hide that part when showing or using the message.
+export const displayText = (v) => {
+  const s = String(v ?? '');
+  if (!s.includes('[File:')) return s;
+  const parts = s.split(/(\[File: [^\]\n]*\]\n?)/);
+  return parts.map((part, i) => (i % 2 === 0 && part && (part.startsWith('data:image/') || looksBinary(part)) ? '' : part)).join('');
+};
+
 // Deliberately pessimistic: Arabic costs more tokens per character than Latin text.
 export function estimateTokens(text) {
   const s = String(text || '');
