@@ -16,8 +16,8 @@ const SESSION_TOKENS = 15000; // for each member in a full session: real ones us
 // as text into prompts; text files are embedded. Limits are enforced here on the
 // server too, so an oversized file is rejected instead of being silently truncated.
 const ATTACH_MAX_FILES = 5;
-const ATTACH_TEXT_CAP = 2100000; // characters of text content per file (~2 MB)
-const ATTACH_IMAGE_CAP = 7000000; // characters of data URL per image (~5 MB binary)
+const ATTACH_TEXT_CAP = 10500000; // characters of text content per file (~10 MB)
+const ATTACH_IMAGE_CAP = 35000000; // characters of data URL per image (~25 MB binary)
 function attachOf(f) {
   const type = String(f?.type || 'text/plain').slice(0, 80);
   const cap = type.startsWith('image/') ? ATTACH_IMAGE_CAP : ATTACH_TEXT_CAP;

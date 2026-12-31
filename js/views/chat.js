@@ -36,11 +36,11 @@ const drafts = new Map(); // what was typed but not sent, per conversation
 let newWay = 'chat'; let newAi = null;
 const mouse = () => matchMedia('(pointer: fine)').matches;
 
-// Uploaded files: images (up to 5 MB) are shown as pictures; other files (up to 2 MB)
+// Uploaded files: images (up to 25 MB) are shown as pictures; other files (up to 10 MB)
 // are shown by name, type and size. At most 5 files per message.
 const FILE_MAX_COUNT = 5;
-const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-const TEXT_MAX_BYTES = 2 * 1024 * 1024;
+const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+const TEXT_MAX_BYTES = 10 * 1024 * 1024;
 const isImageFile = (f) => String(f?.type || '').startsWith('image/');
 const fmtSize = (bytes) => {
   const n = Number(bytes) || 0;
