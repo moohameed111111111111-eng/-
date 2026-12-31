@@ -10,6 +10,7 @@ import { AppError, clean, modelName, parseJson, uid, looksBinary, displayText } 
 import { assertPublicUrl, botBlockReason, htmlToReadable, parseDuckResults, proxyAssetHeaders, proxyErrorHtml, proxyHeaders, rewriteCssForProxy, rewriteHtmlForProxy } from './web.js';
 import { fetchPublicPage, fetchPublicRaw } from './browse.js';
 import { createCloudPc } from './cloudpc.js';
+import { edgeSynthesize } from './edge-tts.js';
 
 export const APP_VERSION = '2.0.0';
 
@@ -495,9 +496,32 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
 
   // Text-to-speech
   on('POST', '/audio/speak', async ({ body }) => {
-    const { provider, model, text, speaker } = body;
+    const { provider, model, text, speaker, rate, pitch } = body;
     if (!provider || !model || !text) throw new AppError(400, 'MISSING_PARAMS');
     if (text.length > 5000) throw new AppError(400, 'TEXT_TOO_LONG');
+
+    // Free Microsoft Edge neural voices (Arabic/French): no key, no quota.
+    // `model` is the Edge voice short name (e.g. ar-MA-MounaNeural); the
+    // synthesizer validates it strictly before it reaches the SSML.
+    if (provider === 'edge') {
+      let audioBuf;
+      try {
+        audioBuf = await edgeSynthesize({ text, voice: model, rate, pitch });
+      } catch {
+        throw new AppError(502, 'EDGE_TTS_FAILED');
+      }
+      const bytes = audioBuf instanceof Uint8Array ? audioBuf : new Uint8Array(audioBuf);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return {
+        ok: true,
+        audio: `data:audio/mpeg;base64,${btoa(binary)}`,
+        provider,
+        model,
+        speaker: speaker || null,
+        latency: null,
+      };
+    }
     
     const result = await gateway.textToSpeech({ provider, model, text, speaker });
     

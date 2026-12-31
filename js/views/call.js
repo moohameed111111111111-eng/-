@@ -7,7 +7,7 @@
 import { avatar, errText, h, icon, nameOf, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { lang, t } from '../i18n.js';
-import { appendHistory, buildPlan, chunkSpoken, cleanSpoken, clearHistory, deleteHistory, detectSpokenLang, loadHistory, memberAvailable, recognitionLangChain, sttRoute, MAX_CALL_MEMBERS } from '../call-logic.js';
+import { appendHistory, buildPlan, chunkSpoken, cleanSpoken, clearHistory, deleteHistory, detectSpokenLang, edgeVoiceFor, loadHistory, memberAvailable, recognitionLangChain, sttRoute, MAX_CALL_MEMBERS } from '../call-logic.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const storage = () => { try { return globalThis.localStorage; } catch { return null; } };
@@ -331,14 +331,16 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   };
   const clearDraft = () => { draftEl?.remove(); draftEl = null; };
 
-  async function speakWithServer(text, member, token, onStart = null) {
+  async function speakWithServer(text, member, token, onStart = null, edge = null) {
     // On a weak connection the voice clip may not arrive first time: retry a few
     // times with backoff. The words stay in the transcript either way.
     while (voicePaused && open && token === turnToken) await wait(150);
     if (!open || token !== turnToken) return false;
     for (let attempt = 1; attempt <= 3 && open && token === turnToken; attempt++) {
       try {
-        const r = await post('/audio/speak', { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) }, { timeoutMs: 30000 });
+        const r = await post('/audio/speak', edge
+          ? { provider: 'edge', model: edge.voice, text, rate: edge.rate, pitch: edge.pitch }
+          : { provider: 'cloudflare', model: '@cf/deepgram/aura-2-en', text, speaker: serverVoiceFor(member) }, { timeoutMs: 30000 });
         if (!r.audio) { const e = new Error('no audio'); e.status = 0; e.code = 'NETWORK'; throw e; }
         if (!open || token !== turnToken) return false;
         while (voicePaused && open && token === turnToken) await wait(150);
@@ -376,6 +378,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       void startBargeMonitor();
       // Sentence-chunked playback: the first sentence is synthesised and
       // spoken while the rest follows, instead of waiting for one big clip.
+      let edgeDead = false; // server Edge voice failed once: device voices for the rest of this reply
       for (const chunk of chunkSpoken(clean)) {
         if (!open || token !== turnToken) break;
         while (voicePaused && open && token === turnToken) await wait(120);
@@ -383,9 +386,21 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
         const chunkStart = Date.now();
         speakingSince = chunkStart;
         const markVoice = () => { if (turnT.voice == null) { turnT.voice = Date.now() - chunkStart; paintLatency(); } };
-        const played = replyLang === 'en'
-          ? await speakWithServer(chunk, member, token, markVoice)
-          : await speakDevice(chunk, member, replyLang, token, markVoice);
+        let played;
+        if (replyLang === 'en') {
+          played = await speakWithServer(chunk, member, token, markVoice);
+        } else if (edgeDead) {
+          played = await speakDevice(chunk, member, replyLang, token, markVoice);
+        } else {
+          // Free server-side Edge voice first (consistent on every device);
+          // the device voice is only the fallback when the service fails.
+          const ev = edgeVoiceFor({ voiceName: serverVoiceFor(member), lang: replyLang, callLang });
+          played = await speakWithServer(chunk, member, token, markVoice, ev);
+          if (!played && open && token === turnToken) {
+            edgeDead = true;
+            played = await speakDevice(chunk, member, replyLang, token, markVoice);
+          }
+        }
         markVoice();
         if (!played && open && token === turnToken) { statusEl.textContent = t('call.audioFailed'); break; }
       }
