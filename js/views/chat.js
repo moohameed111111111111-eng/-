@@ -1,10 +1,11 @@
 import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, hostOf, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
-import { openLightbox } from '../work-files.js';
+import { collectCreated, collectOutputs, openLightbox, outputsSection, workContent } from '../work-files.js';
 import { wantsWork } from '../intent.js';
+import { agentCards, buildActivity, buildTimeline, chairSummary, meetingProgress } from '../work-center.js';
 import { t } from '../i18n.js';
-import { by, statusTag } from './common.js';
+import { by, outcomeText, statusTag } from './common.js';
 import { codePanel } from './providers.js';
 import { runView } from './run.js';
 
@@ -266,6 +267,40 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   };
 }
 
+
+// The Work detail drawer: one sliding side panel for the whole page.
+// Nothing navigates away when a card is tapped; the panel opens in place
+// (full-width sheet on phones) and closes with its button, backdrop or Esc.
+let wcDrawerState = null;
+function ensureWorkDrawer() {
+  if (wcDrawerState) return wcDrawerState;
+  const body = h('div.wkc-drawer-body');
+  const closeBtn = h('button.wkc-drawer-close', { type: 'button', 'aria-label': t('wkc.close'), title: t('wkc.close') }, icon('x'));
+  const panel = h('aside.wkc-drawer', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('wkc.details') },
+    h('div.wkc-drawer-head', h('b', t('wkc.details')), closeBtn), body);
+  const wrap = h('div.wkc-backdrop', { hidden: true }, panel);
+  document.body.append(wrap);
+  wcDrawerState = { wrap, body, closeBtn, build: null, live: true };
+  closeBtn.addEventListener('click', closeWorkDrawer);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeWorkDrawer(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeWorkDrawer(); });
+  return wcDrawerState;
+}
+function openWorkDrawer(build, { live = true } = {}) {
+  const d = ensureWorkDrawer();
+  d.build = build; d.live = live;
+  d.body.replaceChildren(...[].concat(build()));
+  d.wrap.hidden = false;
+  closeWorkDrawerFocus(d);
+}
+function closeWorkDrawerFocus(d) { try { d.closeBtn.focus(); } catch { /* panel still opens */ } }
+function paintWorkDrawer() {
+  const d = wcDrawerState;
+  if (!d || d.wrap.hidden || !d.live || !d.build) return;
+  d.body.replaceChildren(...[].concat(d.build()));
+}
+function closeWorkDrawer() { if (wcDrawerState) wcDrawerState.wrap.hidden = true; }
+
 // The empty screen: a greeting, the box, and one example of each way.
 const findAi = async (id) => (id ? (await get('/ais')).flatMap((p) => p.models.map((m) => ({ ...m, blocker: p.blocker || m.blocker, until: p.until }))).find((m) => m.id === id) || null : null);
 
@@ -422,6 +457,193 @@ export default async function chat({ id, every, refreshSide, query }) {
       h('div.row', h('button.btn', { type: 'button', onclick: act(again) }, icon('refresh'), t('act.retry')), v.error && !stopped && (v.ai && v.kind === 'chat' ? link(`#/ais?chat=${id}`, t('ch.pick.ai')) : link('#/members', t('ch.pick')))));
   }
 
+  // ---- Work command center (task conversations only; Chat pages never see it) ----
+  const isWorkPage = v.kind === 'task';
+  const wcTopEl = isWorkPage ? h('div.wkc-top') : null;
+  const wcCenterEl = isWorkPage ? h('section.wkc') : null;
+  const latestMeeting = () => [...v.items].reverse().find((x) => x.type === 'meeting') || null;
+  const wcChair = () => v.members.find((x) => x.is_chair) || v.members[0];
+  const wcMemberOf = (m, mid) => (m?.members || []).find((x) => x.member_id === mid) || v.members.find((x) => x.id === mid) || null;
+  const wcStatusText = (m) => {
+    if (v.busy?.kind === 'meeting') return m ? t(`sg.${m.stage}`) : t('wkc.live');
+    if (v.busy) { const sp = v.members.find((x) => x.id === v.busy.member_id); return t('ch.writing', { who: v.busy.ai || (sp ? nameOf(sp) : nameOf(wcChair())) }); }
+    if (m) return t(`st.${m.status}`);
+    if (v.error) return errText(v.error);
+    return t('wkc.idle');
+  };
+  const wcPartTitle = (m, partId) => (m.parts || []).find((p) => p.id === partId)?.title || '';
+  function wcEventText(e, m) {
+    const who = e.member_id ? (nameOf(wcMemberOf(m, e.member_id)) || '') : '';
+    const part = e.part_id ? wcPartTitle(m, e.part_id) : '';
+    switch (e.kind) {
+      case 'start': return t('wkc.ev.start', { who });
+      case 'plan': return t('wkc.ev.plan', { who, n: e.n });
+      case 'distribute': return t('wkc.ev.distribute', { who, part });
+      case 'part_result': return t('wkc.ev.part_result', { who, part });
+      case 'reply': return t('wkc.ev.reply', { who });
+      case 'peer_review': return t('wkc.ev.peer_review', { who });
+      case 'revision': return t('wkc.ev.revision', { who });
+      case 'problem': return e.why ? t('wkc.ev.problem', { who, why: errText(e.why) }) : t('wkc.ev.problemPlain', { who });
+      case 'objection': return t('wkc.ev.objection', { who, title: e.title });
+      case 'retry': return t('wkc.ev.retry', { n: e.n });
+      case 'decision': return t('wkc.ev.decision', { who, title: e.title });
+      case 'result': return t('wkc.ev.result', { who, title: e.title });
+      case 'delivered': return t('wkc.ev.delivered');
+      case 'search': return t('wkc.ev.search', { n: e.n });
+      default: return '';
+    }
+  }
+  function wcEventRow(e, m) {
+    const mem = e.member_id ? wcMemberOf(m, e.member_id) : null;
+    const inner = [h('span.who', avatar(mem || wcChair())),
+      h('div.wkc-ev-main', h('span.wkc-ev-text', wcEventText(e, m)), h('span.small.muted', e.at ? fmt.time(e.at) : ''))];
+    if (['result', 'decision', 'part_result', 'reply'].includes(e.kind)) {
+      return h('button.wkc-ev', { type: 'button', onclick: () => openWorkDrawer(() => wcEventDetail(e)) }, ...inner);
+    }
+    return h('div.wkc-ev', ...inner);
+  }
+  function wcEventDetail(e) {
+    const m = latestMeeting();
+    if (!m) return h('p.muted', t('wkc.nothing'));
+    if (e.kind === 'decision') {
+      const d = (m.decisions || []).find((x) => x.id === e.decision_id) || (m.decisions || []).find((x) => x.is_final);
+      if (!d) return h('p.muted', t('wkc.nothing'));
+      return [h('h3', d.title), d.summary && h('p', rich(d.summary, m.sources)),
+        h('p.muted.small', outcomeText(d.outcome, d.votes || [])),
+        (d.actions || []).length > 0 && h('div', h('b', t('dc.actions')), h('ol.todo', d.actions.map((a) => h('li', a.what))))];
+    }
+    const r = [...(m.work || []), ...(m.responses || [])].find((x) => x.id === e.reply_id);
+    if (!r) return h('p.muted', t('wkc.nothing'));
+    return [...workContent(r.content, { by: wcMemberOf(m, r.member_id), sources: m.sources }), e.kind === 'result' && outputsSection(r.content, { by: wcMemberOf(m, r.member_id) })];
+  }
+  function wcAgentDetail(mid) {
+    const m = latestMeeting();
+    const mem = wcMemberOf(m, mid) || v.members.find((x) => x.id === mid);
+    if (!mem) return h('p.muted', t('wkc.nothing'));
+    const card = m ? agentCards(m).find((c) => (c.member.member_id || c.member.id) === mid) : null;
+    const partState = (st) => st === 'done' ? t('wk.done') : st === 'working' ? t('wk.doing') : t('wk.waiting');
+    const reps = m ? (m.work || []).filter((r) => r.member_id === mid && r.status === 'ok').slice(-3) : [];
+    const resps = m ? (m.responses || []).filter((r) => r.member_id === mid && r.status === 'ok').slice(-3) : [];
+    return [
+      h('div.wkc-detail-head', h('span.wkc-detail-avatar', avatar(mem)),
+        h('div', h('b', nameOf(mem)),
+          card && h('span.wkc-agent-state', { class: card.state }, t(`wkc.agent.${card.state}`)),
+          !card && mem.blocker && h('span.wkc-agent-state unavailable', errText(mem.blocker)))),
+      card?.currentPart && h('p', h('b', `${t('wkc.currentPart')}: `), card.currentPart.title, ` · ${partState(card.currentPart.status)}`),
+      card?.lastAt ? h('p.small.muted', `${t('wkc.lastUpdate')}: ${fmt.time(card.lastAt)}`) : null,
+      card && card.parts.length > 0 && h('div', h('h4', t('wkc.currentPart')), h('ul.wkc-detail-list', card.parts.map((p) => h('li', h('span', `${p.number}. ${p.title}`), h('span.muted.small', partState(p.status)))))),
+      reps.length > 0 && h('div', h('h4', t('wkc.agentResults')), reps.map((r) => h('div.wkc-detail-box', r.data?.title && h('b', r.data.title), workContent(r.content, { by: mem, sources: m.sources })))),
+      resps.length > 0 && h('div', h('h4', t('wkc.agentResults')), resps.map((r) => h('div.wkc-detail-box', h('p', r.data?.summary || r.content)))),
+      !card && !reps.length && !resps.length && h('p.muted', t('wkc.nothing')),
+    ];
+  }
+  function wcPhaseDetail(phase) {
+    const m = latestMeeting();
+    if (!m) return h('p.muted', t('wkc.nothing'));
+    const events = buildActivity(m, 200).filter((e) => e.phase === phase);
+    const out = [h('h3', t(`wkc.phase.${phase}`))];
+    if (phase === 'final') {
+      const sum = chairSummary(m);
+      if (sum.finalDecision) out.push(h('div.wkc-detail-box', h('b', sum.finalDecision.title), sum.finalDecision.summary && h('p', sum.finalDecision.summary), h('p.muted.small', outcomeText(sum.finalDecision.outcome, []))));
+      if (sum.resultTitle) out.push(h('p', h('b', sum.resultTitle)));
+    }
+    if (phase === 'review' && (m.objections || []).length) {
+      out.push(h('div', h('h4', t('sg.objections')), h('ul.wkc-detail-list', m.objections.map((o) => h('li', h('span', `${nameOf(wcMemberOf(m, o.from_member_id))}: ${o.title}`), h('span.muted.small', o.status === 'unresolved' ? t('wkc.unresolved') : t('wkc.settled')))))));
+    }
+    if (phase === 'execution' && (m.parts || []).length) {
+      out.push(h('div', h('h4', t('wkc.agents')), h('ul.wkc-detail-list', m.parts.map((p) => h('li', h('span', `${p.number}. ${p.title}`), h('span.muted.small', p.status === 'done' ? t('wk.done') : p.status === 'working' ? t('wk.doing') : t('wk.waiting')))))));
+    }
+    out.push(...(events.length ? events.map((e) => wcEventRow(e, m)) : [h('p.muted', t('wkc.nothing'))]));
+    return out;
+  }
+  function wcHistoryDetail() {
+    const box = h('div', h('p.muted', t('wkc.loading')));
+    get('/chats').then((list) => {
+      const rows = (list || []).filter((c) => c.kind === 'task');
+      box.replaceChildren(...(rows.length
+        ? rows.map((c) => h('a.wkc-history-row', { href: `#/c/${c.id}`, onclick: () => closeWorkDrawer() }, h('bdi', c.title || '—'), c.state && h('span.state', { class: c.state === 'busy' ? 'busy' : 'warn' }, t(`chat.${c.state}`))))
+        : [h('p.muted', t('wkc.historyEmpty'))]));
+    }).catch((e) => box.replaceChildren(note('bad', 'alert', errText(e))));
+    return box;
+  }
+  function wcOutputsDetail() {
+    const m = latestMeeting();
+    if (!m || m.kind !== 'work') return h('p.muted', t('wkc.nothing'));
+    const secs = (m.work || []).filter((r) => r.status === 'ok')
+      .map((r) => outputsSection(r.content, { by: wcMemberOf(m, r.member_id) })).filter(Boolean);
+    return secs.length ? secs : h('p.muted', t('wkc.nothing'));
+  }
+  function paintWorkTop() {
+    if (!isWorkPage) return;
+    const m = latestMeeting();
+    const chair = wcChair();
+    const halted = m && ['paused', 'interrupted', 'cancelled'].includes(m.status);
+    const online = navigator.onLine !== false;
+    const ready = Number(est?.ready) || 0;
+    const connCls = online && ready ? 'on' : online ? 'warn' : 'off';
+    const connText = !online ? t('call.net.offline') : ready ? t('wkc.connected') : t('wkc.limited', { n: ready });
+    wcTopEl.replaceChildren(
+      h('div.wkc-brand', avatar(chair),
+        h('div.wkc-brand-meta', h('bdi.wkc-title', v.title || t('wkc.workspace')), h('span.wkc-status', wcStatusText(m)))),
+      h('span.wkc-conn', { class: connCls }, h('i.wkc-dot'), connText),
+      h('div.wkc-actions',
+        h('button.btn.wkc-act', { type: 'button', onclick: () => { newWay = 'work'; location.hash = '#/'; } }, icon('compose'), h('span', t('wkc.newTask'))),
+        h('button.btn.quiet.wkc-act', { type: 'button', onclick: () => openWorkDrawer(() => wcHistoryDetail(), { live: false }) }, icon('history'), h('span', t('wkc.history'))),
+        link('#/settings', [icon('settings'), h('span', t('wkc.settings'))], 'btn quiet wkc-act'),
+        v.busy ? h('button.btn.quiet.wkc-act danger', { type: 'button', onclick: act(async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }) }, icon('stop'), h('span', t('wkc.stopTask')))
+          : halted ? h('button.btn.primary.wkc-act', { type: 'button', onclick: act(async () => { await post(`/meetings/${m.id}/resume`); take(await get(`/chats/${id}`)); refreshSide(); }) }, icon('play'), h('span', t('wk.resume')))
+          : null));
+  }
+  function paintWorkCenter() {
+    if (!isWorkPage) return;
+    const m = latestMeeting();
+    const chair = wcChair();
+    const sum = m ? chairSummary(m) : { agentsTotal: v.members.filter((x) => x.enabled).length, agentsActive: v.members.filter((x) => x.enabled).length, doneParts: 0, totalParts: 0, finalDecision: null };
+    const prog = m ? meetingProgress(m) : { percent: 0, done: 0, total: 0 };
+    const cards = m ? agentCards(m) : v.members.filter((x) => x.enabled).map((x) => ({ member: { ...x, member_id: x.id }, state: 'idle', currentPart: null, parts: [], lastAt: 0 }));
+    const createdAll = m?.kind === 'work' ? collectCreated(m.work, (mid) => wcMemberOf(m, mid)) : [];
+    const imgCount = (m?.work || []).reduce((a, r) => a + collectOutputs(r.content).images.length, 0);
+    const outputsCount = createdAll.length + imgCount;
+    const events = m ? buildActivity(m) : [];
+    const stat = (label, value) => h('span.wkc-stat', h('b', String(value)), h('span.muted.small', label));
+    wcCenterEl.replaceChildren(
+      h('div.wkc-hero',
+        h('div.wkc-hero-main', h('span.wkc-hero-avatar', avatar(chair)),
+          h('div.wkc-hero-meta', h('b.wkc-hero-name', nameOf(chair)), h('span.muted.small', t('wkc.chairRole')), h('span.wkc-hero-status', wcStatusText(m)))),
+        h('div.wkc-stats',
+          stat(t('wkc.agents'), `${sum.agentsActive}/${sum.agentsTotal}`),
+          stat(t('wkc.progress'), `${prog.percent}%`),
+          sum.totalParts > 0 ? stat(t('prog.parts', { done: sum.doneParts, total: sum.totalParts }), `${sum.doneParts}/${sum.totalParts}`) : null,
+          outputsCount > 0 ? h('button.wkc-stat-btn', { type: 'button', onclick: () => openWorkDrawer(() => wcOutputsDetail(), { live: false }) }, h('b', String(outputsCount)), h('span.muted.small', t('wkf.outputs'))) : null),
+        h('div.wkc-bar', { role: 'progressbar', 'aria-valuenow': String(prog.percent), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i', { style: { width: `${prog.percent}%` } })),
+        sum.finalDecision && h('p.wkc-decision', icon('decisions'), h('span', `${t('wkc.lastDecision')}: ${sum.finalDecision.title}`), sum.finalDecision.outcome && h('span.muted.small', ` · ${outcomeText(sum.finalDecision.outcome, [])}`)),
+        !m && h('p.muted.small', t('wkc.noMeeting'))),
+      h('div.wkc-agents-head', h('b', t('wkc.agents'))),
+      h('div.wkc-agents', cards.map((card) => h('button.wkc-agent', {
+        type: 'button',
+        onclick: () => openWorkDrawer(() => wcAgentDetail(card.member.member_id || card.member.id)),
+      },
+        h('span.wkc-agent-avatar', avatar(card.member)),
+        h('b', nameOf(card.member)),
+        h('span.wkc-agent-state', { class: card.state }, t(`wkc.agent.${card.state}`)),
+        h('span.small.muted.wkc-agent-part', card.currentPart ? `${t('wkc.currentPart')}: ${card.currentPart.title}` : t('wkc.nothing')),
+        card.lastAt ? h('span.small.muted', `${t('wkc.lastUpdate')}: ${fmt.time(card.lastAt)}`) : null))),
+      h('div.wkc-cols',
+        h('div.wkc-activity',
+          h('div.wkc-sec-head', h('b', t('wkc.live')), events.length > 8 && h('button.btn.quiet.small', { type: 'button', onclick: () => openWorkDrawer(() => buildActivity(latestMeeting(), 200).map((e) => wcEventRow(e, latestMeeting()))) }, t('wkc.showAll'))),
+          h('div.wkc-ev-list', events.length ? events.slice(0, 8).map((e) => wcEventRow(e, m)) : [h('p.muted.small', t('wkc.noActivity'))])),
+        h('div.wkc-timeline-wrap',
+          h('div.wkc-sec-head', h('b', t('wkc.timeline'))),
+          h('ol.wkc-timeline', buildTimeline(m).map((row) => h('li', h('button.wkc-phase', {
+            type: 'button', 'data-state': row.state,
+            onclick: () => openWorkDrawer(() => wcPhaseDetail(row.phase)),
+          },
+            h('span.wkc-phase-dot', { class: row.state }),
+            h('span.wkc-phase-label', t(`wkc.phase.${row.phase}`)),
+            (row.count !== 0 && row.count !== '') ? h('span.small.muted', String(row.count)) : null,
+            row.at ? h('span.small.muted', fmt.time(row.at)) : null)))))));
+  }
+
   function draw(was) {
     const last = v.items.at(-1);
     arrange(log, [...v.items.map(node), tail(), v.kind === 'task' && !v.busy && last.type === 'chair' && !v.items.some((m) => m.plan) && h('div.row', quick)]);
@@ -430,6 +652,7 @@ export default async function chat({ id, every, refreshSide, query }) {
     const run = v.busy?.kind === 'meeting' && v.items.find((m) => m.id === v.busy.id);
     const text = speaker || v.busy?.ai ? t('ch.writing', { who: v.busy.ai || nameOf(speaker) }) : run ? t(`sg.${run.stage}`) : was?.busy ? t('ch.ready') : '';
     if (live.textContent !== text) live.textContent = text;
+    if (isWorkPage) { paintWorkTop(); paintWorkCenter(); paintWorkDrawer(); }
   }
 
   // The page follows new text while the reader is at its end. A finished answer is shown from its first line.
@@ -502,13 +725,13 @@ export default async function chat({ id, every, refreshSide, query }) {
 
   return {
     title: v.title, kind: 'chat', bar: [h('h1', { tabindex: '-1' }, said(v.title))],
-    el: [toolbar, log, live, dock.el, callContainer],
+    el: isWorkPage ? [wcTopEl, wcCenterEl, toolbar, log, live, dock.el, callContainer] : [toolbar, log, live, dock.el, callContainer],
     ready: () => {
       dock.grow(); if (mouse()) dock.box.focus({ preventScroll: true });
       if (v.busy) toEnd(); else { const asked = v.items.findLast((m) => m.type === 'user'); if (v.items.length > 2) nodes.get(asked.id).el.scrollIntoView({ block: 'start' }); }
       addEventListener('scroll', onScroll, { passive: true });
     },
-    leave: () => removeEventListener('scroll', onScroll),
+    leave: () => { removeEventListener('scroll', onScroll); closeWorkDrawer(); },
   };
 }
 
