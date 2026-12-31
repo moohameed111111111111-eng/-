@@ -1,4 +1,5 @@
-import { PROVIDERS } from './policy.js';
+import { PROVIDERS, SEARCH_ID } from './policy.js';
+import { browseContext, browseFor, wantsBrowse } from './browse.js';
 import { NORMALISE, extractJson } from './parse.js';
 import { REASK } from './prompts.js';
 import { CONTINUE, answerPrompt, chairPrompt } from './work-prompts.js';
@@ -117,12 +118,15 @@ export class Chair {
           purpose: how === 'chat' ? 'chair:answer' : 'chair:talk', memberId: m.id, signal, onWait: (until) => { state.until = until; this.touch(task.id); },
         });
         if (how === 'chat') {
-          const prompt = answerPrompt({ task, lang, today, chair: m, members, messages: transcript(this.db, task, lang), alone: m.role_key === 'ai' }, p.maxInputTokens);
+          const history = transcript(this.db, task, lang);
+          const last = [...history].reverse().find((x) => x.author === 'user');
+          const wantsFile = asksForFile(last?.content);
+          // The council browser enters the named sites (or searches and enters the best pages) before the reply.
+          const web = wantsBrowse(last?.content) ? await this.#browseFor(last.content, lang, signal) : '';
+          const prompt = answerPrompt({ task, lang, today, chair: m, members, messages: history, alone: m.role_key === 'ai', web }, p.maxInputTokens);
           // A file must be whole, so its reply is not asked to be short; the output cap and the continuation still apply.
           const cap = this.gateway.outputCap(m.provider_id, m.model);
-          const last = [...transcript(this.db, task, lang)].reverse().find((x) => x.author === 'user');
-          const wantsFile = asksForFile(last?.content);
-          const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, wantsFile ? cap : p.maxOutputTokens, wantsFile);
+          const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, (wantsFile || web) ? cap : p.maxOutputTokens, wantsFile, !!web);
           this.#store(task.id, m, { message: out.text, plan: null }, out);
           return;
         }
@@ -131,7 +135,9 @@ export class Chair {
         // Only members who can work now are offered to the chair, so no part goes to an empty seat.
         const able = members.filter((x) => !this.gateway.blocker(x.provider_id, x.model));
         const ableRoles = able.map((x) => x.role_key);
-        const prompt = chairPrompt({ task, lang, today, chair: m, members: able, messages: transcript(this.db, task, lang, { results: false }), plan, result: run?.content }, p.maxInputTokens);
+        const lastUser = [...messages].reverse().find((x) => x.author === 'user');
+        const web = wantsBrowse(lastUser?.content) ? await this.#browseFor(lastUser.content, lang, signal) : '';
+        const prompt = chairPrompt({ task, lang, today, chair: m, members: able, messages: transcript(this.db, task, lang, { results: false }), plan, result: run?.content, web }, p.maxInputTokens);
         const call = (user) => ask(prompt, user);
         let out = await call(prompt.user);
         let data = NORMALISE.brief(extractJson(out.text) || {}, { roles: ableRoles });
@@ -157,8 +163,22 @@ export class Chair {
     throw last || Object.assign(new Error('NOT_ENOUGH_CONNECTED'), { code: 'NOT_ENOUGH_CONNECTED' });
   }
 
+  // Open the sites the owner named (or search + enter pages) before a reply; '' when nothing was opened.
+  async #browseFor(text, lang, signal) {
+    try {
+      const browsed = await browseFor({
+        search: async (q) => {
+          if (this.gateway.blocker(SEARCH_ID, '')) return [];
+          const r = await this.gateway.search({ query: q, maxResults: 6, purpose: 'browser', signal });
+          return r.results || [];
+        },
+      }, text);
+      return browseContext(browsed, lang);
+    } catch { return ''; }
+  }
+
   // Plain text, as long as the question needs. A reply cut by the length limit is continued once.
-  async #answer(call, prompt, lang, cap, full, wantsFile = false) {
+  async #answer(call, prompt, lang, cap, full, wantsFile = false, longReply = false) {
     const user = cap < full ? prompt + KEEP_SHORT_TEXT[lang](Math.round(cap * 0.35 / 10) * 10) : prompt;
     const out = await call(user);
     let text = stripThinking(out.text); let { tokensOut, latency } = out;
@@ -179,7 +199,7 @@ export class Chair {
       } catch (err) { if (err.code === 'ABORTED') throw err; /* keep the first reply */ }
     }
     if (!text) throw Object.assign(new Error('EMPTY'), { code: 'EMPTY' });
-    return { ...out, text: clean(text, wantsFile ? 120000 : 40000), tokensOut, latency };
+    return { ...out, text: clean(text, (wantsFile || longReply) ? 120000 : 40000), tokensOut, latency };
   }
 
   #store(taskId, m, data, out) {

@@ -3,6 +3,7 @@ import { NORMALISE, extractJson } from './parse.js';
 import { REASK, buildPrompt, queryPrompt } from './prompts.js';
 import { CONTINUE, workPrompt } from './work-prompts.js';
 import { debatedTask } from './talk.js';
+import { browseFor } from './browse.js';
 import { AppError, clean, parseJson, sleep, uid } from './util.js';
 
 export const STAGES = ['independent', 'sharing', 'discussion', 'objections', 'rebuttals', 'review', 'decision'];
@@ -357,6 +358,19 @@ export class Engine {
     };
 
     const first = open('');
+    // Pages the owner linked in the task: the council browser enters them itself, first sources of the meeting.
+    const taskText = [ctx.task.title, ctx.task.description, ctx.task.constraints, ctx.task.success].filter(Boolean).join('\n');
+    const browsed = await browseFor({ search: async () => [] }, taskText, { search: false }).catch(() => null);
+    const explicit = browsed?.pages || [];
+    for (const page of explicit) {
+      if (signal.aborted) throw new Halt('cancelled', 'STOPPED_BY_USER');
+      const sid = open(page.url);
+      const n = this.db.get('SELECT COUNT(*) AS n FROM sources WHERE meeting_id = ?', [id]).n + 1;
+      this.db.run('INSERT INTO sources (id, meeting_id, search_id, number, url, title, content, score, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        [uid('src'), id, sid, n, page.url, clean(page.title || page.url, 200), clean(String(page.text || '').replace(/\s+/g, ' '), 6000), 1, this.now()]);
+      close(sid, 'ok', null, {});
+    }
+    if (explicit.length) this.db.run('DELETE FROM searches WHERE id = ?', [first]);
     const blocked = this.gateway.blocker(SEARCH_ID, '');
     if (blocked) { close(first, 'skipped', blocked); return; }
     const { queries, author } = await this.#queries(ctx, signal);
@@ -376,7 +390,7 @@ export class Engine {
       }
     }
     // Take the best of each query in turn, so one query cannot crowd out the other.
-    const urls = new Set();
+    const urls = new Set(explicit.map((x) => x.url));
     this.db.tx(() => {
       for (let i = 0; i < 5; i++) {
         for (const list of found) {
