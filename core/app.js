@@ -6,7 +6,7 @@ import { CallError, Gateway } from './gateway.js';
 import { Chair } from './chair.js';
 import { Engine, STAGES, WORK_STAGES, stripThinking } from './engine.js';
 import { timeline, titled } from './talk.js';
-import { AppError, clean, modelName, parseJson, uid } from './util.js';
+import { AppError, clean, modelName, parseJson, uid, looksBinary, displayText } from './util.js';
 
 export const APP_VERSION = '2.0.0';
 
@@ -15,8 +15,17 @@ const SESSION_TOKENS = 15000; // for each member in a full session: real ones us
 // Uploaded attachments have no size or count limit. Images are kept as data URLs
 // for display but never embedded as text into prompts; text files are embedded.
 function attachOf(f) {
-  const type = String(f?.type || 'text/plain').slice(0, 80);
-  const content = typeof f?.content === 'string' ? f.content : '';
+  let type = String(f?.type || 'text/plain').slice(0, 80);
+  let content = typeof f?.content === 'string' ? f.content : '';
+  // A photo whose MIME type was lost or wrong arrives as a data URL: trust it over the declared type.
+  if (content.startsWith('data:image/')) {
+    const mime = content.slice(5).split(';')[0].split(',')[0];
+    if (mime.startsWith('image/')) type = mime.slice(0, 80);
+  } else if (looksBinary(content)) {
+    // Binary bytes read as text: keep the file card (name/type/size), drop the garbage content.
+    content = '';
+    if (!type.startsWith('image/')) type = 'application/octet-stream';
+  }
   const size = Math.floor(Number(f?.size) || 0);
   return { name: clean(f?.name, 200), content: clean(content, 2000000000), type, size: size > 0 ? size : 0 };
 }
@@ -350,7 +359,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     return q.rev && String(v.rev) === q.rev ? { unchanged: true, rev: v.rev } : v;
   });
   on('POST', '/tasks/:id/chair', ({ p, body }) => {
-    const attachments = Array.isArray(body.attachments) ? body.attachments.map(attachOf).filter((f) => f.name && f.content) : [];
+    const attachments = Array.isArray(body.attachments) ? body.attachments.map(attachOf).filter((f) => f.name) : [];
     chair.send(must(db.get('SELECT * FROM tasks WHERE id = ?', [p.id])), { text: body.text, attachments });
     return chairView(p.id); // the reply arrives later; the page watches rev
   });
@@ -381,7 +390,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       draft: !db.get('SELECT task_id FROM briefs WHERE task_id = ?', [id]) && !line.some((x) => x.type === 'meeting'),
       items: line.map((x) => {
         if (x.type === 'meeting') return { type: 'meeting', ...meetingView(x.id) };
-        if (x.type === 'user') return { type: 'user', id: x.id, content: x.content, attachments: parseJson(x.attachments, []), at: x.created_at };
+        if (x.type === 'user') return { type: 'user', id: x.id, content: displayText(x.content), attachments: parseJson(x.attachments, []), at: x.created_at };
         const r = x.plan && line.filter((y) => y.plan_message_id === x.id).at(-1);
         return { ...x, run: r ? { id: r.id, status: r.status } : null };
       }),
@@ -401,7 +410,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       if (ai !== null) { const [p, ...m] = String(ai).split('|'); need(CHAT_IDS.includes(p) && gateway.modelIsFree(p, m.join('|')), 'MODEL_NOT_FREE'); }
       db.run('UPDATE tasks SET ai = ? WHERE id = ?', [ai, id]); task = { ...task, ai };
     }
-    const safeAttachments = Array.isArray(attachments) ? attachments.map(attachOf).filter((f) => f.name && f.content) : [];
+    const safeAttachments = Array.isArray(attachments) ? attachments.map(attachOf).filter((f) => f.name) : [];
     if (how !== 'debate') { chair.send(task, { text, how, attachments: safeAttachments }); return chatView(id); }
     engine.assertCanStart();
     const messageId = db.tx(() => { const m = chair.record(task, text, 'question', safeAttachments); need(m, 'TEXT_REQUIRED'); return m; });

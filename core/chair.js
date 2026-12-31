@@ -5,7 +5,7 @@ import { CONTINUE, answerPrompt, chairPrompt } from './work-prompts.js';
 import { asksForFile } from './files.js';
 import { CUT, KEEP_SHORT_TEXT, join, stripThinking } from './engine.js';
 import { openingText, transcript } from './talk.js';
-import { AppError, clean, modelName, parseJson, sleep, uid } from './util.js';
+import { AppError, clean, modelName, parseJson, sleep, uid, looksBinary, displayText } from './util.js';
 
 // The conversation between the user and the chair. Every line is stored; a chair line exists only if a provider
 // call produced it. The plan in force is the newest one, and nothing runs until the user starts it.
@@ -19,7 +19,7 @@ export class Chair {
   touch(taskId) { this.db.run('UPDATE briefs SET rev = rev + 1, updated_at = ? WHERE task_id = ?', [this.now(), taskId]); }
 
   messages(taskId) {
-    return this.db.all('SELECT * FROM brief_messages WHERE task_id = ? ORDER BY created_at, rowid', [taskId]).map((m) => ({ ...m, plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []) }));
+    return this.db.all('SELECT * FROM brief_messages WHERE task_id = ? ORDER BY created_at, rowid', [taskId]).map((m) => ({ ...m, content: displayText(m.content), plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []) }));
   }
 
   // Everyone who may answer now, the chair first. Another member speaks only if the chair cannot, and is named.
@@ -41,7 +41,12 @@ export class Chair {
     // A missing text must stay empty: `undefined + ''` would become the literal word "undefined".
     const rawText = typeof text === 'string' ? text : '';
     const safeAttachments = Array.isArray(attachments) ? attachments : [];
-    const fileEmbed = safeAttachments.length ? '\n\n' + safeAttachments.map((f) => String(f.type || '').startsWith('image/') ? `[Image: ${f.name}]` : `[File: ${f.name}]\n${f.content ?? ''}`).join('\n\n') : '';
+    const fileEmbed = safeAttachments.length ? '\n\n' + safeAttachments.map((f) => {
+      const c = typeof f.content === 'string' ? f.content : '';
+      if (String(f.type || '').startsWith('image/') || c.startsWith('data:image/')) return `[Image: ${f.name}]`;
+      if (looksBinary(c) || c.startsWith('data:')) return `[File: ${f.name}]`;
+      return `[File: ${f.name}]\n${c}`;
+    }).join('\n\n') : '';
     const justText = clean(rawText, 100000);
     const said = clean(rawText + fileEmbed, 100000);
     const t = this.now();

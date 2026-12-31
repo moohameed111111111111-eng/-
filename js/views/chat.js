@@ -38,7 +38,15 @@ const mouse = () => matchMedia('(pointer: fine)').matches;
 
 // Uploaded files have no size or count limit: images are shown as pictures,
 // other files by name, type and size.
-const isImageFile = (f) => String(f?.type || '').startsWith('image/');
+const isImageFile = (f) => String(f?.type || '').startsWith('image/') || String(f?.content || '').startsWith('data:image/');
+const IMAGE_TYPE_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon' };
+// Some phones/browsers report no (or a wrong) MIME type for gallery photos: trust the extension too,
+// otherwise the picture would be read as text and its bytes would flood the message.
+const imageTypeOf = (file) => {
+  if (file.type?.startsWith('image/')) return file.type;
+  const ext = String(file.name || '').split('.').pop()?.toLowerCase();
+  return IMAGE_TYPE_BY_EXT[ext] || '';
+};
 const fmtSize = (bytes) => {
   const n = Number(bytes) || 0;
   if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
@@ -77,10 +85,12 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     const files = Array.from(fileInput.files || []);
     fileInput.value = '';
     for (const file of files) {
-      const image = file.type.startsWith('image/');
+      const imageType = imageTypeOf(file);
       try {
-        const content = image ? await readAsDataUrl(file) : await file.text();
-        attachments.push({ name: file.name, content, type: file.type || (image ? 'image/png' : 'text/plain'), size: file.size });
+        let content = imageType ? await readAsDataUrl(file) : await file.text();
+        let type = file.type?.startsWith('image/') ? file.type : (imageType || file.type || 'text/plain');
+        if (!imageType && content.includes('\u0000')) { content = ''; type = 'application/octet-stream'; }
+        attachments.push({ name: file.name, content, type, size: file.size });
       } catch { fail(t('call.error')); }
     }
     paintAttachments();
