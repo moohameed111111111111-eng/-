@@ -122,7 +122,7 @@ export class Chair {
           const cap = this.gateway.outputCap(m.provider_id, m.model);
           const last = [...transcript(this.db, task, lang)].reverse().find((x) => x.author === 'user');
           const wantsFile = asksForFile(last?.content);
-          const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, wantsFile ? cap : p.maxOutputTokens);
+          const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, wantsFile ? cap : p.maxOutputTokens, wantsFile);
           this.#store(task.id, m, { message: out.text, plan: null }, out);
           return;
         }
@@ -158,7 +158,7 @@ export class Chair {
   }
 
   // Plain text, as long as the question needs. A reply cut by the length limit is continued once.
-  async #answer(call, prompt, lang, cap, full) {
+  async #answer(call, prompt, lang, cap, full, wantsFile = false) {
     const user = cap < full ? prompt + KEEP_SHORT_TEXT[lang](Math.round(cap * 0.35 / 10) * 10) : prompt;
     const out = await call(user);
     let text = stripThinking(out.text); let { tokensOut, latency } = out;
@@ -168,8 +168,18 @@ export class Chair {
         text = join(text, stripThinking(next.text)); tokensOut = (tokensOut || 0) + (next.tokensOut || 0); latency += next.latency;
       } catch (err) { if (err.code === 'ABORTED') throw err; /* keep the real text received so far */ }
     }
+    // Asked for a file but none arrived: ask once more, explicitly for the ```file: block.
+    if (wantsFile && text && !/```file:/i.test(text)) {
+      try {
+        const retry = await call(user + (lang === 'ar'
+          ? '\n\nأعد كتابة ردك كاملاً، وضع الملف المطلوب كاملاً داخل كتلة كود سطرها الأول ```file:اسم.امتداد كما طُلب منك.'
+          : '\n\nRewrite your reply in full, putting the whole requested file inside a code block whose first line is ```file:name.ext, as instructed.'));
+        const retryText = stripThinking(retry.text);
+        if (/```file:/i.test(retryText)) { text = retryText; tokensOut = (tokensOut || 0) + (retry.tokensOut || 0); latency += retry.latency; }
+      } catch (err) { if (err.code === 'ABORTED') throw err; /* keep the first reply */ }
+    }
     if (!text) throw Object.assign(new Error('EMPTY'), { code: 'EMPTY' });
-    return { ...out, text: clean(text, 40000), tokensOut, latency };
+    return { ...out, text: clean(text, wantsFile ? 120000 : 40000), tokensOut, latency };
   }
 
   #store(taskId, m, data, out) {
