@@ -366,44 +366,11 @@ export const PROVIDERS = Object.freeze({
       'https://docs.orcarouter.ai/operations/billing-and-usage',
     ],
   }),
-  // Not a model: the user's own file storage, browsed and fed from inside the app.
-  // The token is the user's own (generated in their Dropbox app console), never
-  // an owner/env key, so these routes bypass the chat blocker like free reads —
-  // the key is still required and decrypted per request by the gateway.
-  dropbox: Object.freeze({
-    id: 'dropbox',
-    name: 'Dropbox',
-    kind: 'storage',
-    host: 'api.dropboxapi.com',
-    hosts: Object.freeze(['content.dropboxapi.com']), // temporary download links live here
-    routes: [
-      { method: 'POST', path: /^\/2\/users\/get_current_account$/, kind: 'free-read' },
-      { method: 'POST', path: /^\/2\/files\/list_folder$/, kind: 'files' },
-      { method: 'POST', path: /^\/2\/files\/list_folder\/continue$/, kind: 'files' },
-      { method: 'POST', path: /^\/2\/files\/get_metadata$/, kind: 'files' },
-      { method: 'POST', path: /^\/2\/files\/get_temporary_link$/, kind: 'files' },
-      { method: 'POST', path: /^\/2\/files\/upload$/, kind: 'files' },
-    ],
-    freeGeneration: false,
-    billingAckRequired: false,
-    quotaScope: 'provider',
-    dayZone: 'UTC',
-    limitsBasis: 'official',
-    models: Object.freeze({}),
-    accountLimits: Object.freeze({ rpm: null, rpd: null, tpm: null, tpd: null }),
-    defaultModel: '',
-    keyUrl: 'https://www.dropbox.com/developers/apps',
-    billingUrl: 'https://www.dropbox.com/account/plan',
-    sources: [
-      'https://www.dropbox.com/developers/documentation/http/documentation',
-      'https://www.dropbox.com/developers/documentation/http/faq',
-    ],
-  }),
 });
 
 export const PROVIDER_IDS = Object.freeze(Object.keys(PROVIDERS));
 export const SEARCH_ID = 'tavily';
-export const CHAT_IDS = Object.freeze(PROVIDER_IDS.filter((id) => PROVIDERS[id].kind !== 'search' && PROVIDERS[id].kind !== 'storage'));
+export const CHAT_IDS = Object.freeze(PROVIDER_IDS.filter((id) => PROVIDERS[id].kind !== 'search'));
 
 export class PolicyError extends Error {
   constructor(code, detail = {}) {
@@ -477,14 +444,12 @@ export function assertRequestAllowed(providerId, req, approvedModel) {
   if (!p) throw new PolicyError('PROVIDER_UNKNOWN', { providerId });
   let url;
   try { url = new URL(req.url); } catch { throw new PolicyError('HOST_NOT_ALLOWED'); }
-  const hosts = [p.host, ...(p.hosts || [])];
-  if (url.protocol !== 'https:' || !hosts.includes(url.host) || url.username || url.password) {
+  if (url.protocol !== 'https:' || url.host !== p.host || url.username || url.password) {
     throw new PolicyError('HOST_NOT_ALLOWED', { host: url.host });
   }
   const route = p.routes.find((r) => r.method === req.method && r.path.test(url.pathname));
   if (!route) throw new PolicyError('ROUTE_NOT_ALLOWED', { path: url.pathname });
   if (route.kind === 'free-read') return route.kind;
-  if (route.kind === 'files') return route.kind; // storage ops: no model, no generation limits; the key check in send() still applies
   if (!p.freeGeneration) throw new PolicyError('NO_FREE_API', { providerId });
 
   if (route.kind === 'run') {
