@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../core/app.js';
 import { PROVIDERS } from '../core/policy.js';
 import { GET as aiGet, POST as aiPost } from './ai.mjs';
+import { createDropboxService } from '../core/dropbox-oauth.mjs'; // server-only OAuth; never reaches the browser graph
 
 export const config = { maxDuration: 60 };
 
@@ -129,10 +130,40 @@ function parseBody(req) {
   return body && typeof body === 'object' ? body : {};
 }
 
+// Dropbox OAuth + file proxy (server-only: app secret and refresh tokens
+// never leave this process in plain text). Each user's connection is an
+// encrypted HttpOnly cookie minted by the OAuth callback.
+let dropboxService = null;
+function getDropbox() {
+  if (!dropboxService) {
+    dropboxService = createDropboxService({
+      appKey: process.env.DROPBOX_APP_KEY?.trim() || '',
+      appSecret: process.env.DROPBOX_APP_SECRET?.trim() || '',
+      tokenKey: process.env.DROPBOX_TOKEN_KEY?.trim() || '',
+    });
+  }
+  return dropboxService;
+}
+
 export default async function handler(req, res) {
   try {
     const url = new URL(req.url || '/', 'http://localhost');
     if (url.pathname === '/api/ai') return await handleAi(req, res, url);
+    if (url.pathname.startsWith('/api/dropbox/')) {
+      const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
+      const host = req.headers?.host || url.host;
+      const r = await getDropbox().handle({
+        method: (req.method || 'GET').toUpperCase(),
+        path: url.pathname,
+        query: Object.fromEntries(url.searchParams),
+        headers: req.headers || {},
+        body: parseBody(req),
+        origin: `${proto}://${host}`,
+      });
+      for (const [k, v] of Object.entries(r.headers || {})) res.setHeader(k, v);
+      if (!r.json) return res.status(r.status).send('');
+      return res.status(r.status).json(r.json);
+    }
     const app = await getApp();
     const r = await app.handle({
       method: (req.method || 'GET').toUpperCase(),
