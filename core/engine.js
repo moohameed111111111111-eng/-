@@ -83,8 +83,13 @@ export class Engine {
   }
 
   // Throws the reason a session cannot start now. Returns the seated members.
-  assertCanStart() {
-    const members = this.db.all('SELECT * FROM members WHERE enabled = 1 ORDER BY seat');
+  // memberIds (voice calls) seats only that chosen subset of the enabled members.
+  assertCanStart(memberIds = null) {
+    let members = this.db.all('SELECT * FROM members WHERE enabled = 1 ORDER BY seat');
+    if (Array.isArray(memberIds) && memberIds.length) {
+      const picked = new Set(memberIds.map(String));
+      members = members.filter((m) => picked.has(String(m.id)));
+    }
     if (members.length < MIN_VOICES) throw new AppError(409, 'NOT_ENOUGH_MEMBERS');
     if (this.db.get(`SELECT id FROM meetings WHERE status = 'running'`)) throw new AppError(409, 'LIVE_ALREADY_RUNNING');
     const ready = members.filter((m) => !this.gateway.blocker(m.provider_id, m.model));
@@ -94,8 +99,8 @@ export class Engine {
 
   // With a plan the meeting carries out the chair's division of work; without one it debates a question.
   // messageId is the user's message that asked for a debate.
-  create(task, plan = null, planMessageId = null, messageId = null) {
-    const members = this.assertCanStart();
+  create(task, plan = null, planMessageId = null, messageId = null, memberIds = null) {
+    const members = this.assertCanStart(memberIds);
     const id = uid('mtg');
     const t = this.now();
     this.db.tx(() => {

@@ -444,11 +444,11 @@ export class Gateway {
   }
 
   // Transcribe audio to text (speech-to-text)
-  async transcribeAudio({ provider, model, audio, signal }) {
+  async transcribeAudio({ provider, model, audio, language, signal }) {
     const connector = CONNECTORS[provider];
     if (!connector.buildTranscription) throw new CallError('TRANSCRIPTION_NOT_SUPPORTED');
     
-    const req = connector.buildTranscription({ model, audio });
+    const req = connector.buildTranscription({ model, audio, language });
     const { res, key, latency } = await this.send(provider, req, { purpose: 'transcription', model, signal });
     
     if (res.status >= 200 && res.status < 300) {

@@ -176,3 +176,49 @@ export function browseContext(browsed, lang = 'ar') {
   if (browsed.failures?.length) parts.push(ar ? `تعذّر فتح: ${browsed.failures.join(', ')}` : `Could not open: ${browsed.failures.join(', ')}`);
   return parts.join('\n\n').slice(0, 60000);
 }
+
+// Like fetchPublicPage, but returns the raw bytes and any HTTP status instead
+// of throwing: the browsing proxy needs both, to relay a page or to explain
+// why a site refused (bot walls get a readable page, not a blank frame).
+export async function fetchPublicRaw(input, { maxBytes = 4000000 } = {}) {
+  let url;
+  try { url = assertPublicUrl(input); } catch (e) { throw new AppError(400, e.code || 'WEB_URL_BLOCKED'); }
+  for (let hop = 0; hop <= 5; hop++) {
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; AI-Council-Browser/1.0)', accept: 'text/html,application/xhtml+xml,text/css,*/*;q=0.8' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch { throw new AppError(502, 'WEB_FETCH_FAILED'); }
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new AppError(502, 'WEB_FETCH_FAILED');
+      try { url = assertPublicUrl(new URL(loc, url).href); } catch (e) { throw new AppError(400, e.code || 'WEB_URL_BLOCKED'); }
+      continue;
+    }
+    const contentType = res.headers.get('content-type') || '';
+    let bytes;
+    if (res.body && res.body.getReader) {
+      const reader = res.body.getReader();
+      const chunks = []; let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const room = maxBytes - total;
+        if (room <= 0) { await reader.cancel().catch(() => {}); break; }
+        if (value.length > room) { chunks.push(value.subarray(0, room)); total += room; await reader.cancel().catch(() => {}); break; }
+        chunks.push(value); total += value.length;
+      }
+      bytes = new Uint8Array(total);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+    } else {
+      bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length > maxBytes) bytes = bytes.subarray(0, maxBytes);
+    }
+    return { url: url.href, status: res.status, contentType, bytes };
+  }
+  throw new AppError(502, 'WEB_FETCH_FAILED');
+}

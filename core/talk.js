@@ -13,8 +13,8 @@ export function openingText(task) {
 // Sessions from before 1.4.0 name no message, so their time decides.
 export function timeline(db, task) {
   const messages = db.all('SELECT * FROM brief_messages WHERE task_id = ? ORDER BY created_at, rowid', [task.id])
-    .map((m) => ({ type: m.author, ...m, content: displayText(m.content), plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []) }));
-  if (!messages.length) messages.push({ type: 'user', id: `opening_${task.id}`, author: 'user', content: openingText(task), plan: null, attachments: [], created_at: task.created_at });
+    .map((m) => ({ type: m.author, ...m, content: displayText(m.content), plan: parseJson(m.plan), is_chair: !!m.is_chair, attachments: parseJson(m.attachments, []), browsed: parseJson(m.browsed, []) }));
+  if (!messages.length) messages.push({ type: 'user', id: `opening_${task.id}`, author: 'user', content: openingText(task), plan: null, attachments: [], browsed: [], created_at: task.created_at });
   const after = messages.map(() => []);
   for (const run of db.all('SELECT id, number, kind, status, stage, rev, created_at, message_id, plan_message_id FROM meetings WHERE task_id = ? ORDER BY number', [task.id])) {
     let at = messages.findIndex((m) => m.id === (run.plan_message_id || run.message_id));

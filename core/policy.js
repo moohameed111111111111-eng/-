@@ -50,7 +50,8 @@ export const CLOUDFLARE_IMAGE_MODELS = Object.freeze([
 
 // Cloudflare Workers AI audio models (FREE - no Neurons cost!)
 export const CLOUDFLARE_AUDIO_MODELS = Object.freeze([
-  '@cf/deepgram/nova-3',      // Speech-to-text (FREE!)
+  '@cf/deepgram/nova-3',      // Speech-to-text (FREE!) — Workers AI languages: en/es/fr/de/hi/ru/pt/ja/it/nl, no Arabic
+  '@cf/openai/whisper-large-v3-turbo', // Speech-to-text fallback for Arabic/dialects (Workers AI free neuron allotment)
   '@cf/deepgram/aura-2-en',   // Text-to-speech English (FREE!)
   '@cf/deepgram/aura-2-es',   // Text-to-speech Spanish (FREE!)
 ]);

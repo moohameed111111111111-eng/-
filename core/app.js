@@ -7,8 +7,9 @@ import { Chair } from './chair.js';
 import { Engine, STAGES, WORK_STAGES, stripThinking } from './engine.js';
 import { timeline, titled } from './talk.js';
 import { AppError, clean, modelName, parseJson, uid, looksBinary, displayText } from './util.js';
-import { assertPublicUrl, htmlToReadable, parseDuckResults } from './web.js';
-import { fetchPublicPage } from './browse.js';
+import { assertPublicUrl, botBlockReason, htmlToReadable, parseDuckResults, proxyAssetHeaders, proxyErrorHtml, proxyHeaders, rewriteCssForProxy, rewriteHtmlForProxy } from './web.js';
+import { fetchPublicPage, fetchPublicRaw } from './browse.js';
+import { createCloudPc } from './cloudpc.js';
 
 export const APP_VERSION = '2.0.0';
 
@@ -51,6 +52,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   const engine = new Engine({ db, gateway, now, getSetting, wait, onError });
   engine.recoverAfterRestart();
   const chair = new Chair({ db, gateway, now, getSetting, wait, onError });
+  const cloudPc = createCloudPc(); // CloudPC integration point: interface only today, nothing connected (core/cloudpc.js)
 
   function seed() {
     db.tx(() => {
@@ -187,6 +189,12 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       objections: objectionRows('WHERE o.meeting_id = ?', [id]),
       searches: db.all('SELECT * FROM searches WHERE meeting_id = ? ORDER BY created_at, rowid', [id]),
       sources: db.all('SELECT id, search_id, number, url, title, content FROM sources WHERE meeting_id = ? ORDER BY number', [id]),
+      // Files the owner attached before this work: names/sizes for the files panel
+      // (image thumbnails ride along like the chat thread already sends them).
+      uploads: work ? db.all(`SELECT attachments FROM brief_messages WHERE task_id = ? AND author = 'user' AND created_at <= ? ORDER BY created_at, rowid LIMIT 10`, [m.task_id, m.created_at])
+        .flatMap((r) => parseJson(r.attachments, []))
+        .filter((f) => f && f.name)
+        .map((f) => ({ name: f.name, type: f.type || '', size: f.size || 0, content: String(f.type || '').startsWith('image/') ? f.content : '' })) : [],
       decisions: db.all('SELECT * FROM decisions WHERE meeting_id = ? ORDER BY version', [id]).map(decisionView),
     };
   }
@@ -404,7 +412,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   }
   // how: 'debate' calls the whole council, 'task' asks the chair for a plan, 'chat' is the chair's own reply.
   // ai: 'provider|model' has that model answer alone from now on, null gives the answer back to the chair.
-  function say(id, { text, how, ai, attachments }) {
+  function say(id, { text, how, ai, attachments, members }) {
     let task = must(db.get('SELECT * FROM tasks WHERE id = ?', [id]));
     need(['debate', 'task', 'chat'].includes(how), 'SETTING_INVALID', { key: 'how' });
     if (chair.running.has(id)) throw new AppError(409, 'CHAIR_BUSY');
@@ -417,7 +425,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     if (how !== 'debate') { chair.send(task, { text, how, attachments: safeAttachments }); return chatView(id); }
     engine.assertCanStart();
     const messageId = db.tx(() => { const m = chair.record(task, text, 'question', safeAttachments); need(m, 'TEXT_REQUIRED'); return m; });
-    engine.create(task, null, null, messageId);
+    engine.create(task, null, null, messageId, Array.isArray(members) ? members.slice(0, 4).map(String) : null); // a voice call may seat a chosen few
     return chatView(id);
   }
 
@@ -468,13 +476,13 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
 
   // Audio transcription (speech-to-text)
   on('POST', '/audio/transcribe', async ({ body }) => {
-    const { provider, model, audio } = body;
+    const { provider, model, audio, language } = body;
     if (!provider || !model || !audio) throw new AppError(400, 'MISSING_PARAMS');
     
     // Decode base64 audio
     const audioBuffer = Uint8Array.from(atob(audio.split(',')[1]), c => c.charCodeAt(0));
     
-    const result = await gateway.transcribeAudio({ provider, model, audio: audioBuffer });
+    const result = await gateway.transcribeAudio({ provider, model, audio: audioBuffer, language: language ? String(language).slice(0, 12) : undefined });
     
     return {
       ok: true,
@@ -557,6 +565,46 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     }
     return { query, results };
   });
+
+  // ---- built-in browser live view: relay a public page through the app ----
+  // HTML is rewritten so links and pictures keep navigating through the proxy;
+  // sites that block bots (or refuse, or need sign-in) get a readable page
+  // explaining why instead of a blank frame. No cookies are ever forwarded,
+  // and documents run sandboxed (see PROXY_CSP in web.js).
+  on('GET', '/web/proxy', async ({ q }) => {
+    const page = (status, body, contentType, headers = proxyHeaders()) => ({ __raw: true, status, body, contentType, headers });
+    const asText = (bytes, ct = '') => {
+      const charset = ct.match(/charset=([^;\s]+)/i)?.[1];
+      try { return new TextDecoder(charset || 'utf-8').decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
+    };
+    let target;
+    try { target = assertPublicUrl(q.url); } catch { return page(400, proxyErrorHtml(q.url || '', 'invalid'), 'text/html; charset=utf-8'); }
+    let fetched;
+    try { fetched = await fetchPublicRaw(target.href); }
+    catch { return page(502, proxyErrorHtml(target.href, 'fetch'), 'text/html; charset=utf-8'); }
+    const ct = (fetched.contentType || '').toLowerCase();
+    const sample = /html|text\/|application\/(json|xml)/i.test(ct) ? asText(fetched.bytes.subarray(0, 65536), ct) : '';
+    const reason = botBlockReason(fetched.status, sample);
+    if (fetched.status < 200 || fetched.status >= 300) return page(502, proxyErrorHtml(fetched.url, reason || 'fetch'), 'text/html; charset=utf-8');
+    if (reason === 'bot' && /html/i.test(ct)) return page(502, proxyErrorHtml(fetched.url, 'bot'), 'text/html; charset=utf-8');
+    if (/html|application\/xhtml/i.test(ct) || (!ct && /^\s*(<!doctype html|<html)/i.test(sample))) {
+      return page(200, rewriteHtmlForProxy(asText(fetched.bytes, ct), fetched.url), 'text/html; charset=utf-8');
+    }
+    if (/^text\/css/i.test(ct)) return page(200, rewriteCssForProxy(asText(fetched.bytes, ct), fetched.url), 'text/css; charset=utf-8', proxyAssetHeaders());
+    if (/^text\/plain/i.test(ct)) return page(200, fetched.bytes, 'text/plain; charset=utf-8');
+    const mime = ct.split(';')[0].trim();
+    if (/^(image|font|audio|video)\//i.test(mime) || /javascript|ecmascript/i.test(mime)) {
+      return page(200, fetched.bytes, mime, proxyAssetHeaders());
+    }
+    if (mime === 'application/pdf') {
+      const name = (fetched.url.split('/').pop() || 'file.pdf').split('?')[0].replace(/[^\w.\-]+/g, '_') || 'file.pdf';
+      return page(200, fetched.bytes, 'application/pdf', proxyAssetHeaders({ 'content-disposition': `attachment; filename="${name}"` }));
+    }
+    return page(502, proxyErrorHtml(fetched.url, 'type'), 'text/html; charset=utf-8');
+  });
+
+  // CloudPC status: honestly "not connected" until a provider is wired in (core/cloudpc.js).
+  on('GET', '/cloudpc/status', () => cloudPc.status());
 
   // Embeddings
   on('POST', '/embeddings', async ({ body }) => {
@@ -897,7 +945,9 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
         if (!m) continue;
         known = true;
         if (r.method !== method) continue;
-        return { status: 200, json: await r.fn({ p: m.groups || {}, q: query, body: body && typeof body === 'object' ? body : {} }) };
+        const out = await r.fn({ p: m.groups || {}, q: query, body: body && typeof body === 'object' ? body : {} });
+        // Routes may answer with raw bytes (the browsing proxy): pass them through untouched.
+        return out && out.__raw ? { status: out.status || 200, raw: out } : { status: 200, json: out };
       }
       throw new AppError(known ? 405 : 404, known ? 'METHOD_NOT_ALLOWED' : 'NOT_FOUND');
     } catch (err) {

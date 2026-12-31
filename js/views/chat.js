@@ -1,8 +1,11 @@
-import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
+import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, hostOf, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
+import { collectCreated, collectOutputs, openLightbox, outputsSection, workContent } from '../work-files.js';
+import { wantsWork } from '../intent.js';
+import { agentCards, buildActivity, buildTimeline, chairSummary, meetingProgress } from '../work-center.js';
 import { t } from '../i18n.js';
-import { by, statusTag } from './common.js';
+import { by, outcomeText, statusTag } from './common.js';
 import { codePanel } from './providers.js';
 import { runView } from './run.js';
 
@@ -34,6 +37,7 @@ function exportChat(v) {
 // How a message is answered: by the whole council, by the chair with a plan to divide, or by the chair alone.
 const WAYS = { chat: 'message', work: 'chair' };
 const drafts = new Map(); // what was typed but not sent, per conversation
+let pendingWorkDraft = null; // a creation request moved from Chat to Work, with its attachments
 let newWay = 'chat'; let newAi = null;
 const mouse = () => matchMedia('(pointer: fine)').matches;
 
@@ -55,8 +59,11 @@ const fileKind = (f) => {
 
 // The box at the bottom of every conversation. Every answer comes from a connected model; when none can answer, the line below says why.
 // ai is the one model picked to answer: { id, name, blocker }. Without it the chair answers.
-function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null, callMembers = [] }) {
+function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSide = () => {}, onStartCall = null, callMembers = [], onRedirectWork = null }) {
   let how = way; let busy = false;
+  // Coming from Chat with a creation request: land in Work with text and files ready.
+  let preDraft = null;
+  if (key === 'new' && pendingWorkDraft) { preDraft = pendingWorkDraft; pendingWorkDraft = null; how = 'work'; }
   let attachments = []; // attached files for work mode
   const alone = () => how === 'chat' && !!ai;
   const live = () => (alone() ? !ai.blocker : est.ready >= (how === 'chat' ? 1 : est.needed));
@@ -89,7 +96,24 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     }
     paintAttachments();
   }});
-  const attachButton = h('button.attach-btn', { type: 'button', 'aria-label': t('ch.attach'), title: t('ch.attach'), onclick: () => fileInput.click() }, icon('plus'));
+  // Work composer: one (+) button opens a small menu — images, one file, or several files.
+  const attachMenu = h('div.attach-menu', { hidden: true },
+    h('button', { type: 'button', onclick: () => pickFiles('image/*', true) }, icon('eye'), ' ', t('attach.images')),
+    h('button', { type: 'button', onclick: () => pickFiles('', false) }, icon('clip'), ' ', t('attach.one')),
+    h('button', { type: 'button', onclick: () => pickFiles('', true) }, icon('plus'), ' ', t('attach.many')));
+  function pickFiles(accept, multiple) {
+    fileInput.accept = accept;
+    fileInput.multiple = multiple;
+    attachMenu.hidden = true;
+    fileInput.click();
+  }
+  const attachButton = h('button.attach-btn', { type: 'button', 'aria-label': t('ch.attach'), title: t('ch.attach'), onclick: () => { attachMenu.hidden = !attachMenu.hidden; } }, icon('plus'));
+  const attachWrap = h('span.attach-wrap', attachButton, attachMenu);
+  const closeAttachMenu = (e) => {
+    if (!attachWrap.isConnected) { document.removeEventListener('click', closeAttachMenu); return; }
+    if (!attachMenu.hidden && !attachWrap.contains(e.target)) attachMenu.hidden = true;
+  };
+  document.addEventListener('click', closeAttachMenu);
   
   // Image generation button
   const imageButton = h('button.attach-btn', { 
@@ -99,35 +123,42 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
     onclick: () => openImageDialog() 
   }, icon('image'));
 
-  // Voice call button: shown wherever a call can continue this conversation, with the
-  // four council bears stacked inside it so the group call is recognisable at a glance.
-  const defaultBears = [['strategist', 'olivia'], ['critic', 'ethan'], ['researcher', 'sophia'], ['engineer', 'liam']].map(([role_key, bear]) => ({ role_key, avatar: bear }));
-  const seenBears = new Set();
-  const callBears = [...(Array.isArray(callMembers) ? callMembers : []), ...defaultBears]
-    .filter((m) => m && m.enabled !== false)
-    .filter((m) => { const bearKey = m.role_key || m.avatar; if (!bearKey || seenBears.has(bearKey)) return false; seenBears.add(bearKey); return true; })
-    .slice(0, 4);
-  const callBearStack = h('span.call-bears', { 'aria-hidden': 'true' }, ...callBears.map((m) => avatar(m)));
+  // Voice call button: a small round purple headphones button beside the send key,
+  // shown in Chat only. Pressing it opens the call setup (models, mode, options).
   const workCallButton = h('button.call-btn', {
     type: 'button',
     'aria-label': t('ch.call'),
     title: t('ch.call'),
     onclick: () => { if (onStartCall) onStartCall(key); },
     style: { display: onStartCall ? '' : 'none' },
-  }, icon('phone'), callBearStack, h('span.call-label', t('ch.call')));
-  
+  }, icon('headphones'), h('span.sr', t('ch.call')));
+
   const attachList = h('div.attach-list');
+  // Previews above the box, before anything is sent: image thumbnails in one
+  // scrolling row (click to enlarge, × to remove) and small cards for files.
   const paintAttachments = () => {
-    attachList.replaceChildren(...attachments.map((f, i) => h('span.attach-item',
-      isImageFile(f) ? h('img.attach-thumb', { src: f.content, alt: f.name }) : null,
-      h('span.attach-meta', h('span.attach-name', f.name), h('span.attach-sub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)),
-      h('button', { type: 'button', onclick: () => { attachments.splice(i, 1); paintAttachments(); } }, '×'))));
-    attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
+    const images = attachments.filter(isImageFile);
+    const files = attachments.filter((f) => !isImageFile(f));
+    const remove = (f) => { const i = attachments.indexOf(f); if (i >= 0) { attachments.splice(i, 1); paintAttachments(); } };
+    const imgItems = images.map((f) => ({ src: f.content, name: f.name }));
+    attachList.replaceChildren(
+      images.length ? h('div.attach-imgs', images.map((f, i) => h('span.attach-thumb-wrap',
+        h('button.attach-thumb-btn', { type: 'button', 'aria-label': f.name, title: f.name, onclick: () => openLightbox(imgItems, i) },
+          h('img.attach-thumb2', { src: f.content, alt: f.name })),
+        h('button.attach-thumb-x', { type: 'button', 'aria-label': t('act.delete'), onclick: () => remove(f) }, '×')))) : null,
+      files.length ? h('div.attach-files', files.map((f) => h('span.attach-file',
+        h('span.attach-file-tile', String(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()),
+        h('span.attach-meta', h('span.attach-name', f.name), h('span.attach-sub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)),
+        h('button.attach-file-x', { type: 'button', 'aria-label': t('act.delete'), onclick: () => remove(f) }, '×')))) : null,
+    );
+    attachList.style.display = attachments.length ? 'flex' : 'none';
   };
   const updateAttachVisibility = () => {
-    attachButton.style.display = how === 'work' ? '' : 'none';
-    attachList.style.display = how === 'work' && attachments.length ? 'flex' : 'none';
-    workCallButton.style.display = onStartCall ? '' : 'none';
+    attachWrap.style.display = ''; // Chat analyses attachments too; Work creates with them
+    attachMenu.hidden = true;
+    attachList.style.display = attachments.length ? 'flex' : 'none';
+    imageButton.style.display = how === 'work' ? '' : 'none'; // generating images is Work's job
+    workCallButton.style.display = onStartCall && how === 'chat' ? '' : 'none'; // calls live in Chat only
   };
   attachList.style.display = 'none';
   
@@ -138,15 +169,23 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
       const text = box.value.trim();
       if (busy) return;
       if (text.length < 2 && !attachments.length) { fail(errText('TEXT_REQUIRED')); box.focus(); return; }
+      // Chat is for talking and analysing attachments; creating a file, image or
+      // project is Work. Move the request there with its text and attachments.
+      if (how === 'chat' && wantsWork(text)) {
+        pendingWorkDraft = { text, attachments: [...attachments] };
+        toast(t('sep.redirected'));
+        if (onRedirectWork) onRedirectWork();
+        return;
+      }
       sendButton.disabled = true;
       try {
         const payload = { text, how: how === 'work' ? 'task' : how, ...(how === 'chat' ? { ai: alone() ? ai.id : null } : {}) };
-        if (how === 'work' && attachments.length) payload.attachments = attachments;
+        if (attachments.length) payload.attachments = attachments;
         await send(payload);
         drafts.delete(key); box.value = ''; attachments = []; paintAttachments(); box.dispatchEvent(new Event('input')); drafts.delete(key);
       } catch (x) { if (x.code === 'NOT_ENOUGH_CONNECTED') { est = await get('/estimate').catch(() => est); } fail(x.code === 'NOT_ENOUGH_CONNECTED' && !live() ? t('off.unsent') : errText(x)); } finally { sendButton.disabled = false; }
     },
-  }, h('label.sr', { for: 'say' }, t('ch.label')), box, attachList, h('div.composer-row', attachButton, imageButton, workCallButton, fileInput, h('span.grow'), sendButton, stopButton));
+  }, h('label.sr', { for: 'say' }, t('ch.label')), box, attachList, h('div.composer-row', attachWrap, imageButton, workCallButton, fileInput, h('span.grow'), sendButton, stopButton));
 
   // Show attach button only in work mode
   updateAttachVisibility();
@@ -211,15 +250,56 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   function paint() {
     box.placeholder = alone() ? t('way.ai.ph', { who: ai.name }) : t(`way.${how}.ph`);
   }
+  if (preDraft) {
+    attachments = Array.isArray(preDraft.attachments) ? preDraft.attachments : [];
+    box.value = preDraft.text || '';
+    box.dispatchEvent(new Event('input'));
+    paintAttachments();
+  }
   paint();
   return {
     el: h('div.dock', err, form), box, grow,
     choose, use: (text, k) => { choose(k); box.value = text; box.dispatchEvent(new Event('input')); box.setSelectionRange(text.length, text.length); },
     setWay: (k) => { how = k; if (key === 'new') newWay = k; paint(); updateAttachVisibility(); box.placeholder = t(`way.${k}.ph`); },
     set: (k, on) => { if (k !== how) { how = k; paint(); updateAttachVisibility(); } busy = on; sendButton.hidden = on; stopButton.hidden = !on; },
+    applyDraft: (d) => { if (!d) return; attachments = Array.isArray(d.attachments) ? d.attachments : []; box.value = d.text || ''; box.dispatchEvent(new Event('input')); paintAttachments(); updateAttachVisibility(); },
     fail,
   };
 }
+
+
+// The Work detail drawer: one sliding side panel for the whole page.
+// Nothing navigates away when a card is tapped; the panel opens in place
+// (full-width sheet on phones) and closes with its button, backdrop or Esc.
+let wcDrawerState = null;
+function ensureWorkDrawer() {
+  if (wcDrawerState) return wcDrawerState;
+  const body = h('div.wkc-drawer-body');
+  const closeBtn = h('button.wkc-drawer-close', { type: 'button', 'aria-label': t('wkc.close'), title: t('wkc.close') }, icon('x'));
+  const panel = h('aside.wkc-drawer', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('wkc.details') },
+    h('div.wkc-drawer-head', h('b', t('wkc.details')), closeBtn), body);
+  const wrap = h('div.wkc-backdrop', { hidden: true }, panel);
+  document.body.append(wrap);
+  wcDrawerState = { wrap, body, closeBtn, build: null, live: true };
+  closeBtn.addEventListener('click', closeWorkDrawer);
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) closeWorkDrawer(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeWorkDrawer(); });
+  return wcDrawerState;
+}
+function openWorkDrawer(build, { live = true } = {}) {
+  const d = ensureWorkDrawer();
+  d.build = build; d.live = live;
+  d.body.replaceChildren(...[].concat(build()));
+  d.wrap.hidden = false;
+  closeWorkDrawerFocus(d);
+}
+function closeWorkDrawerFocus(d) { try { d.closeBtn.focus(); } catch { /* panel still opens */ } }
+function paintWorkDrawer() {
+  const d = wcDrawerState;
+  if (!d || d.wrap.hidden || !d.live || !d.build) return;
+  d.body.replaceChildren(...[].concat(d.build()));
+}
+function closeWorkDrawer() { if (wcDrawerState) wcDrawerState.wrap.hidden = true; }
 
 // The empty screen: a greeting, the box, and one example of each way.
 const findAi = async (id) => (id ? (await get('/ais')).flatMap((p) => p.models.map((m) => ({ ...m, blocker: p.blocker || m.blocker, until: p.until }))).find((m) => m.id === id) || null : null);
@@ -235,29 +315,47 @@ export async function start({ go, refreshSide, boot, query }) {
   const dock = composer({
     key: 'new', est, way: newWay, ai: newAi, fix: !none, refreshSide, callMembers: boot.members,
     send: async (message) => { const v = await post('/chats', message); refreshSide(); go(`#/c/${v.id}`); },
+    onRedirectWork: () => {
+      newWay = 'work';
+      dock.setWay('work');
+      tabs.querySelectorAll('.mode-tab').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'work'));
+      const p = pendingWorkDraft; pendingWorkDraft = null;
+      if (p) dock.applyDraft(p);
+      dock.box.focus();
+    },
     onStartCall: openHomeCall,
   });
   const seats = boot.members.filter((m) => m.enabled);
 
   async function openHomeCall() {
     if (homeCall) return;
-    const { callView } = await import('./call.js');
+    const { callView, pickCallSetup } = await import('./call.js');
+    const setup = await pickCallSetup(seats);
+    if (!setup) return;
     homeCall = callView({
       taskId: null,
       getTaskId: () => homeTaskId,
-      members: seats,
+      members: setup.members,
       initialView: homeView,
       councilCall: true,
-      sendText: async (text) => {
-        // A call with the four bears is a council call: everyone answers, each in their own voice.
-        const payload = { text, how: 'debate' };
+      mode: setup.mode,
+      targetId: setup.targetId,
+      saveHistory: setup.saveHistory,
+      callLang: setup.callLang || 'auto',
+      onInterrupt: () => (homeTaskId ? post(`/chats/${homeTaskId}/stop`).catch(() => {}) : undefined),
+      sendText: async (text, opts = {}) => {
+        const payload = { text, how: opts.how || 'debate', ...(opts.ai ? { ai: opts.ai } : {}), ...(opts.members?.length ? { members: opts.members } : {}) };
         const view = !homeTaskId ? await post('/chats', payload) : await post(`/chats/${homeTaskId}/say`, payload);
         if (!homeTaskId) homeTaskId = view.id;
         homeView = view;
         refreshSide();
         return view;
       },
-      onClose: () => { homeCallContainer.innerHTML = ''; homeCall = null; },
+      onClose: () => {
+        homeCallContainer.innerHTML = ''; homeCall = null;
+        // A one-model call leaves the conversation set to that model; hand it back.
+        if (setup.mode === 'specific' && homeTaskId && homeView?.items?.at(-1)?.type === 'chair') post(`/chats/${homeTaskId}/say`, { text: '', how: 'chat', ai: null }).catch(() => {});
+      },
     });
     homeCallContainer.appendChild(homeCall.el);
     homeCall.start();
@@ -306,7 +404,7 @@ export default async function chat({ id, every, refreshSide, query }) {
   let callOverlay = null;
   let callContainer = null;
 
-  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, callMembers: v.members, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onStartCall: openCall });
+  const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, callMembers: v.members, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onRedirectWork: () => { newWay = 'work'; location.hash = '#/'; }, onStartCall: openCall });
   const quick = h('button.btn', { type: 'button', onclick: act(() => say({ text: t('ch.now.text'), how: 'task' })) }, t('ch.now'));
 
   function planCard(m) {
@@ -327,6 +425,8 @@ export default async function chat({ id, every, refreshSide, query }) {
   function chairSays(m) {
     return h('article.speech', { class: `s-${m.role_key}`, ...dirOf(v.language) }, h('span.who', avatar(m)),
       h('div', by(m, h('span', h('b', said(nameOf(m))))), rich(m.content),
+        m.browsed?.length ? h('div.browsed', h('p.muted.small', icon('globe'), ' ', t('ch.browsed')),
+          h('div.row', m.browsed.map((x) => link(`#/browser?url=${encodeURIComponent(x.url)}`, h('bdi', x.failed ? `${hostOf(x.url)} · ${t('br.failedOpen')}` : (x.title || hostOf(x.url))))))) : null,
         m.plan ? planCard(m) : h('footer.tools', copyButton(() => m.content))));
   }
 
@@ -359,6 +459,193 @@ export default async function chat({ id, every, refreshSide, query }) {
       h('div.row', h('button.btn', { type: 'button', onclick: act(again) }, icon('refresh'), t('act.retry')), v.error && !stopped && (v.ai && v.kind === 'chat' ? link(`#/ais?chat=${id}`, t('ch.pick.ai')) : link('#/members', t('ch.pick')))));
   }
 
+  // ---- Work command center (task conversations only; Chat pages never see it) ----
+  const isWorkPage = v.kind === 'task';
+  const wcTopEl = isWorkPage ? h('div.wkc-top') : null;
+  const wcCenterEl = isWorkPage ? h('section.wkc') : null;
+  const latestMeeting = () => [...v.items].reverse().find((x) => x.type === 'meeting') || null;
+  const wcChair = () => v.members.find((x) => x.is_chair) || v.members[0];
+  const wcMemberOf = (m, mid) => (m?.members || []).find((x) => x.member_id === mid) || v.members.find((x) => x.id === mid) || null;
+  const wcStatusText = (m) => {
+    if (v.busy?.kind === 'meeting') return m ? t(`sg.${m.stage}`) : t('wkc.live');
+    if (v.busy) { const sp = v.members.find((x) => x.id === v.busy.member_id); return t('ch.writing', { who: v.busy.ai || (sp ? nameOf(sp) : nameOf(wcChair())) }); }
+    if (m) return t(`st.${m.status}`);
+    if (v.error) return errText(v.error);
+    return t('wkc.idle');
+  };
+  const wcPartTitle = (m, partId) => (m.parts || []).find((p) => p.id === partId)?.title || '';
+  function wcEventText(e, m) {
+    const who = e.member_id ? (nameOf(wcMemberOf(m, e.member_id)) || '') : '';
+    const part = e.part_id ? wcPartTitle(m, e.part_id) : '';
+    switch (e.kind) {
+      case 'start': return t('wkc.ev.start', { who });
+      case 'plan': return t('wkc.ev.plan', { who, n: e.n });
+      case 'distribute': return t('wkc.ev.distribute', { who, part });
+      case 'part_result': return t('wkc.ev.part_result', { who, part });
+      case 'reply': return t('wkc.ev.reply', { who });
+      case 'peer_review': return t('wkc.ev.peer_review', { who });
+      case 'revision': return t('wkc.ev.revision', { who });
+      case 'problem': return e.why ? t('wkc.ev.problem', { who, why: errText(e.why) }) : t('wkc.ev.problemPlain', { who });
+      case 'objection': return t('wkc.ev.objection', { who, title: e.title });
+      case 'retry': return t('wkc.ev.retry', { n: e.n });
+      case 'decision': return t('wkc.ev.decision', { who, title: e.title });
+      case 'result': return t('wkc.ev.result', { who, title: e.title });
+      case 'delivered': return t('wkc.ev.delivered');
+      case 'search': return t('wkc.ev.search', { n: e.n });
+      default: return '';
+    }
+  }
+  function wcEventRow(e, m) {
+    const mem = e.member_id ? wcMemberOf(m, e.member_id) : null;
+    const inner = [h('span.who', avatar(mem || wcChair())),
+      h('div.wkc-ev-main', h('span.wkc-ev-text', wcEventText(e, m)), h('span.small.muted', e.at ? fmt.time(e.at) : ''))];
+    if (['result', 'decision', 'part_result', 'reply'].includes(e.kind)) {
+      return h('button.wkc-ev', { type: 'button', onclick: () => openWorkDrawer(() => wcEventDetail(e)) }, ...inner);
+    }
+    return h('div.wkc-ev', ...inner);
+  }
+  function wcEventDetail(e) {
+    const m = latestMeeting();
+    if (!m) return h('p.muted', t('wkc.nothing'));
+    if (e.kind === 'decision') {
+      const d = (m.decisions || []).find((x) => x.id === e.decision_id) || (m.decisions || []).find((x) => x.is_final);
+      if (!d) return h('p.muted', t('wkc.nothing'));
+      return [h('h3', d.title), d.summary && h('p', rich(d.summary, m.sources)),
+        h('p.muted.small', outcomeText(d.outcome, d.votes || [])),
+        (d.actions || []).length > 0 && h('div', h('b', t('dc.actions')), h('ol.todo', d.actions.map((a) => h('li', a.what))))];
+    }
+    const r = [...(m.work || []), ...(m.responses || [])].find((x) => x.id === e.reply_id);
+    if (!r) return h('p.muted', t('wkc.nothing'));
+    return [...workContent(r.content, { by: wcMemberOf(m, r.member_id), sources: m.sources }), e.kind === 'result' && outputsSection(r.content, { by: wcMemberOf(m, r.member_id) })];
+  }
+  function wcAgentDetail(mid) {
+    const m = latestMeeting();
+    const mem = wcMemberOf(m, mid) || v.members.find((x) => x.id === mid);
+    if (!mem) return h('p.muted', t('wkc.nothing'));
+    const card = m ? agentCards(m).find((c) => (c.member.member_id || c.member.id) === mid) : null;
+    const partState = (st) => st === 'done' ? t('wk.done') : st === 'working' ? t('wk.doing') : t('wk.waiting');
+    const reps = m ? (m.work || []).filter((r) => r.member_id === mid && r.status === 'ok').slice(-3) : [];
+    const resps = m ? (m.responses || []).filter((r) => r.member_id === mid && r.status === 'ok').slice(-3) : [];
+    return [
+      h('div.wkc-detail-head', h('span.wkc-detail-avatar', avatar(mem)),
+        h('div', h('b', nameOf(mem)),
+          card && h('span.wkc-agent-state', { class: card.state }, t(`wkc.agent.${card.state}`)),
+          !card && mem.blocker && h('span.wkc-agent-state unavailable', errText(mem.blocker)))),
+      card?.currentPart && h('p', h('b', `${t('wkc.currentPart')}: `), card.currentPart.title, ` · ${partState(card.currentPart.status)}`),
+      card?.lastAt ? h('p.small.muted', `${t('wkc.lastUpdate')}: ${fmt.time(card.lastAt)}`) : null,
+      card && card.parts.length > 0 && h('div', h('h4', t('wkc.currentPart')), h('ul.wkc-detail-list', card.parts.map((p) => h('li', h('span', `${p.number}. ${p.title}`), h('span.muted.small', partState(p.status)))))),
+      reps.length > 0 && h('div', h('h4', t('wkc.agentResults')), reps.map((r) => h('div.wkc-detail-box', r.data?.title && h('b', r.data.title), workContent(r.content, { by: mem, sources: m.sources })))),
+      resps.length > 0 && h('div', h('h4', t('wkc.agentResults')), resps.map((r) => h('div.wkc-detail-box', h('p', r.data?.summary || r.content)))),
+      !card && !reps.length && !resps.length && h('p.muted', t('wkc.nothing')),
+    ];
+  }
+  function wcPhaseDetail(phase) {
+    const m = latestMeeting();
+    if (!m) return h('p.muted', t('wkc.nothing'));
+    const events = buildActivity(m, 200).filter((e) => e.phase === phase);
+    const out = [h('h3', t(`wkc.phase.${phase}`))];
+    if (phase === 'final') {
+      const sum = chairSummary(m);
+      if (sum.finalDecision) out.push(h('div.wkc-detail-box', h('b', sum.finalDecision.title), sum.finalDecision.summary && h('p', sum.finalDecision.summary), h('p.muted.small', outcomeText(sum.finalDecision.outcome, []))));
+      if (sum.resultTitle) out.push(h('p', h('b', sum.resultTitle)));
+    }
+    if (phase === 'review' && (m.objections || []).length) {
+      out.push(h('div', h('h4', t('sg.objections')), h('ul.wkc-detail-list', m.objections.map((o) => h('li', h('span', `${nameOf(wcMemberOf(m, o.from_member_id))}: ${o.title}`), h('span.muted.small', o.status === 'unresolved' ? t('wkc.unresolved') : t('wkc.settled')))))));
+    }
+    if (phase === 'execution' && (m.parts || []).length) {
+      out.push(h('div', h('h4', t('wkc.agents')), h('ul.wkc-detail-list', m.parts.map((p) => h('li', h('span', `${p.number}. ${p.title}`), h('span.muted.small', p.status === 'done' ? t('wk.done') : p.status === 'working' ? t('wk.doing') : t('wk.waiting')))))));
+    }
+    out.push(...(events.length ? events.map((e) => wcEventRow(e, m)) : [h('p.muted', t('wkc.nothing'))]));
+    return out;
+  }
+  function wcHistoryDetail() {
+    const box = h('div', h('p.muted', t('wkc.loading')));
+    get('/chats').then((list) => {
+      const rows = (list || []).filter((c) => c.kind === 'task');
+      box.replaceChildren(...(rows.length
+        ? rows.map((c) => h('a.wkc-history-row', { href: `#/c/${c.id}`, onclick: () => closeWorkDrawer() }, h('bdi', c.title || '—'), c.state && h('span.state', { class: c.state === 'busy' ? 'busy' : 'warn' }, t(`chat.${c.state}`))))
+        : [h('p.muted', t('wkc.historyEmpty'))]));
+    }).catch((e) => box.replaceChildren(note('bad', 'alert', errText(e))));
+    return box;
+  }
+  function wcOutputsDetail() {
+    const m = latestMeeting();
+    if (!m || m.kind !== 'work') return h('p.muted', t('wkc.nothing'));
+    const secs = (m.work || []).filter((r) => r.status === 'ok')
+      .map((r) => outputsSection(r.content, { by: wcMemberOf(m, r.member_id) })).filter(Boolean);
+    return secs.length ? secs : h('p.muted', t('wkc.nothing'));
+  }
+  function paintWorkTop() {
+    if (!isWorkPage) return;
+    const m = latestMeeting();
+    const chair = wcChair();
+    const halted = m && ['paused', 'interrupted', 'cancelled'].includes(m.status);
+    const online = navigator.onLine !== false;
+    const ready = Number(est?.ready) || 0;
+    const connCls = online && ready ? 'on' : online ? 'warn' : 'off';
+    const connText = !online ? t('call.net.offline') : ready ? t('wkc.connected') : t('wkc.limited', { n: ready });
+    wcTopEl.replaceChildren(
+      h('div.wkc-brand', avatar(chair),
+        h('div.wkc-brand-meta', h('bdi.wkc-title', v.title || t('wkc.workspace')), h('span.wkc-status', wcStatusText(m)))),
+      h('span.wkc-conn', { class: connCls }, h('i.wkc-dot'), connText),
+      h('div.wkc-actions',
+        h('button.btn.wkc-act', { type: 'button', onclick: () => { newWay = 'work'; location.hash = '#/'; } }, icon('compose'), h('span', t('wkc.newTask'))),
+        h('button.btn.quiet.wkc-act', { type: 'button', onclick: () => openWorkDrawer(() => wcHistoryDetail(), { live: false }) }, icon('history'), h('span', t('wkc.history'))),
+        link('#/settings', [icon('settings'), h('span', t('wkc.settings'))], 'btn quiet wkc-act'),
+        v.busy ? h('button.btn.quiet.wkc-act danger', { type: 'button', onclick: act(async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }) }, icon('stop'), h('span', t('wkc.stopTask')))
+          : halted ? h('button.btn.primary.wkc-act', { type: 'button', onclick: act(async () => { await post(`/meetings/${m.id}/resume`); take(await get(`/chats/${id}`)); refreshSide(); }) }, icon('play'), h('span', t('wk.resume')))
+          : null));
+  }
+  function paintWorkCenter() {
+    if (!isWorkPage) return;
+    const m = latestMeeting();
+    const chair = wcChair();
+    const sum = m ? chairSummary(m) : { agentsTotal: v.members.filter((x) => x.enabled).length, agentsActive: v.members.filter((x) => x.enabled).length, doneParts: 0, totalParts: 0, finalDecision: null };
+    const prog = m ? meetingProgress(m) : { percent: 0, done: 0, total: 0 };
+    const cards = m ? agentCards(m) : v.members.filter((x) => x.enabled).map((x) => ({ member: { ...x, member_id: x.id }, state: 'idle', currentPart: null, parts: [], lastAt: 0 }));
+    const createdAll = m?.kind === 'work' ? collectCreated(m.work, (mid) => wcMemberOf(m, mid)) : [];
+    const imgCount = (m?.work || []).reduce((a, r) => a + collectOutputs(r.content).images.length, 0);
+    const outputsCount = createdAll.length + imgCount;
+    const events = m ? buildActivity(m) : [];
+    const stat = (label, value) => h('span.wkc-stat', h('b', String(value)), h('span.muted.small', label));
+    wcCenterEl.replaceChildren(
+      h('div.wkc-hero',
+        h('div.wkc-hero-main', h('span.wkc-hero-avatar', avatar(chair)),
+          h('div.wkc-hero-meta', h('b.wkc-hero-name', nameOf(chair)), h('span.muted.small', t('wkc.chairRole')), h('span.wkc-hero-status', wcStatusText(m)))),
+        h('div.wkc-stats',
+          stat(t('wkc.agents'), `${sum.agentsActive}/${sum.agentsTotal}`),
+          stat(t('wkc.progress'), `${prog.percent}%`),
+          sum.totalParts > 0 ? stat(t('prog.parts', { done: sum.doneParts, total: sum.totalParts }), `${sum.doneParts}/${sum.totalParts}`) : null,
+          outputsCount > 0 ? h('button.wkc-stat-btn', { type: 'button', onclick: () => openWorkDrawer(() => wcOutputsDetail(), { live: false }) }, h('b', String(outputsCount)), h('span.muted.small', t('wkf.outputs'))) : null),
+        h('div.wkc-bar', { role: 'progressbar', 'aria-valuenow': String(prog.percent), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i', { style: { width: `${prog.percent}%` } })),
+        sum.finalDecision && h('p.wkc-decision', icon('decisions'), h('span', `${t('wkc.lastDecision')}: ${sum.finalDecision.title}`), sum.finalDecision.outcome && h('span.muted.small', ` · ${outcomeText(sum.finalDecision.outcome, [])}`)),
+        !m && h('p.muted.small', t('wkc.noMeeting'))),
+      h('div.wkc-agents-head', h('b', t('wkc.agents'))),
+      h('div.wkc-agents', cards.map((card) => h('button.wkc-agent', {
+        type: 'button',
+        onclick: () => openWorkDrawer(() => wcAgentDetail(card.member.member_id || card.member.id)),
+      },
+        h('span.wkc-agent-avatar', avatar(card.member)),
+        h('b', nameOf(card.member)),
+        h('span.wkc-agent-state', { class: card.state }, t(`wkc.agent.${card.state}`)),
+        h('span.small.muted.wkc-agent-part', card.currentPart ? `${t('wkc.currentPart')}: ${card.currentPart.title}` : t('wkc.nothing')),
+        card.lastAt ? h('span.small.muted', `${t('wkc.lastUpdate')}: ${fmt.time(card.lastAt)}`) : null))),
+      h('div.wkc-cols',
+        h('div.wkc-activity',
+          h('div.wkc-sec-head', h('b', t('wkc.live')), events.length > 8 && h('button.btn.quiet.small', { type: 'button', onclick: () => openWorkDrawer(() => buildActivity(latestMeeting(), 200).map((e) => wcEventRow(e, latestMeeting()))) }, t('wkc.showAll'))),
+          h('div.wkc-ev-list', events.length ? events.slice(0, 8).map((e) => wcEventRow(e, m)) : [h('p.muted.small', t('wkc.noActivity'))])),
+        h('div.wkc-timeline-wrap',
+          h('div.wkc-sec-head', h('b', t('wkc.timeline'))),
+          h('ol.wkc-timeline', buildTimeline(m).map((row) => h('li', h('button.wkc-phase', {
+            type: 'button', 'data-state': row.state,
+            onclick: () => openWorkDrawer(() => wcPhaseDetail(row.phase)),
+          },
+            h('span.wkc-phase-dot', { class: row.state }),
+            h('span.wkc-phase-label', t(`wkc.phase.${row.phase}`)),
+            (row.count !== 0 && row.count !== '') ? h('span.small.muted', String(row.count)) : null,
+            row.at ? h('span.small.muted', fmt.time(row.at)) : null)))))));
+  }
+
   function draw(was) {
     const last = v.items.at(-1);
     arrange(log, [...v.items.map(node), tail(), v.kind === 'task' && !v.busy && last.type === 'chair' && !v.items.some((m) => m.plan) && h('div.row', quick)]);
@@ -367,6 +654,7 @@ export default async function chat({ id, every, refreshSide, query }) {
     const run = v.busy?.kind === 'meeting' && v.items.find((m) => m.id === v.busy.id);
     const text = speaker || v.busy?.ai ? t('ch.writing', { who: v.busy.ai || nameOf(speaker) }) : run ? t(`sg.${run.stage}`) : was?.busy ? t('ch.ready') : '';
     if (live.textContent !== text) live.textContent = text;
+    if (isWorkPage) { paintWorkTop(); paintWorkCenter(); paintWorkDrawer(); }
   }
 
   // The page follows new text while the reader is at its end. A finished answer is shown from its first line.
@@ -396,36 +684,36 @@ export default async function chat({ id, every, refreshSide, query }) {
 
   async function openCall(taskId) {
     if (callOverlay) return; // already open
-
-    const members = v.members.filter((m) => m.enabled).map((m) => ({
-      id: m.id,
-      name_ar: m.name_ar,
-      name_en: m.name_en,
-      role_key: m.role_key,
-      avatar: m.avatar || m.role_key,
-      is_chair: m.is_chair,
-    }));
-
-    const { callView } = await import('./call.js');
-    const sendText = async (text) => {
-      // A call with the four bears is a council call: everyone answers, each in their own voice.
-      const payload = { text, how: 'debate' };
-      const nv = await post(`/chats/${id}/say`, payload);
-      follow = true;
-      take(nv);
-      refreshSide();
-      toEnd();
-      return nv;
-    };
+    const { callView, pickCallSetup } = await import('./call.js');
+    // memberView rows already carry each model's provider, model and availability.
+    const pool = v.members.filter((m) => m.enabled);
+    const setup = await pickCallSetup(pool);
+    if (!setup) return;
+    const originalAi = v.ai?.id || null;
     callOverlay = callView({
       taskId: id,
-      members,
+      members: setup.members,
       initialView: v,
       councilCall: true,
-      sendText,
+      mode: setup.mode,
+      targetId: setup.targetId,
+      saveHistory: setup.saveHistory,
+      callLang: setup.callLang || 'auto',
+      onInterrupt: () => post(`/chats/${id}/stop`).catch(() => {}),
+      sendText: async (text, opts = {}) => {
+        const payload = { text, how: opts.how || 'debate', ...(opts.ai ? { ai: opts.ai } : {}), ...(opts.members?.length ? { members: opts.members } : {}) };
+        const nv = await post(`/chats/${id}/say`, payload);
+        follow = true;
+        take(nv);
+        refreshSide();
+        toEnd();
+        return nv;
+      },
       onClose: () => {
         if (callContainer) callContainer.innerHTML = '';
         callOverlay = null;
+        // A one-model call leaves the conversation set to that model; restore the previous setting.
+        if (setup.mode === 'specific' && v.items?.at(-1)?.type === 'chair') post(`/chats/${id}/say`, { text: '', how: 'chat', ai: originalAi }).catch(() => {});
       },
     });
 
@@ -441,13 +729,13 @@ export default async function chat({ id, every, refreshSide, query }) {
 
   return {
     title: v.title, kind: 'chat', bar: [h('h1', { tabindex: '-1' }, said(v.title))],
-    el: [toolbar, log, live, dock.el, callContainer],
+    el: isWorkPage ? [wcTopEl, wcCenterEl, toolbar, log, live, dock.el, callContainer] : [toolbar, log, live, dock.el, callContainer],
     ready: () => {
       dock.grow(); if (mouse()) dock.box.focus({ preventScroll: true });
       if (v.busy) toEnd(); else { const asked = v.items.findLast((m) => m.type === 'user'); if (v.items.length > 2) nodes.get(asked.id).el.scrollIntoView({ block: 'start' }); }
       addEventListener('scroll', onScroll, { passive: true });
     },
-    leave: () => removeEventListener('scroll', onScroll),
+    leave: () => { removeEventListener('scroll', onScroll); closeWorkDrawer(); },
   };
 }
 
