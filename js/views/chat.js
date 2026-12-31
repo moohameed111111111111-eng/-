@@ -1,6 +1,7 @@
 import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, hostOf, icon, link, menu, nameOf, note, rich, said, saveText, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
+import { dbxDownload, openDropboxPicker } from '../dropbox-ui.js';
 import { collectCreated, collectOutputs, openLightbox, outputsSection, workContent } from '../work-files.js';
 import { wantsWork } from '../intent.js';
 import { agentCards, buildActivity, buildTimeline, chairSummary, meetingProgress } from '../work-center.js';
@@ -100,7 +101,23 @@ function composer({ key, est, way, ai = null, fix = true, send, stop, refreshSid
   const attachMenu = h('div.attach-menu', { hidden: true },
     h('button', { type: 'button', onclick: () => pickFiles('image/*', true) }, icon('eye'), ' ', t('attach.images')),
     h('button', { type: 'button', onclick: () => pickFiles('', false) }, icon('clip'), ' ', t('attach.one')),
-    h('button', { type: 'button', onclick: () => pickFiles('', true) }, icon('plus'), ' ', t('attach.many')));
+    h('button', { type: 'button', onclick: () => pickFiles('', true) }, icon('plus'), ' ', t('attach.many')),
+    h('button', { type: 'button', onclick: () => pickDropbox() }, icon('dropbox'), ' ', t('attach.dropbox')));
+  // Attach from the linked Dropbox account: pick in the account, download
+  // through the server, then run the exact same reader as a local file.
+  async function pickDropbox() {
+    attachMenu.hidden = true;
+    try {
+      const en = await openDropboxPicker();
+      if (!en) return;
+      const dl = await dbxDownload(en.path);
+      const bytes = Uint8Array.from(atob(dl.content), (c) => c.charCodeAt(0));
+      const file = new File([bytes], dl.name || en.name);
+      const r = await readAnyFile(file);
+      attachments.push({ name: file.name, size: dl.size ?? bytes.length, ...r });
+      paintAttachments();
+    } catch (e) { fail(errText(e)); }
+  }
   function pickFiles(accept, multiple) {
     fileInput.accept = accept;
     fileInput.multiple = multiple;

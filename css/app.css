@@ -379,6 +379,12 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
 .attach-menu[hidden] { display: none; }
 .attach-menu button { display: flex; align-items: center; gap: 8px; background: none; border: 0; color: var(--ink); font: inherit; padding: 9px 10px; border-radius: 8px; cursor: pointer; text-align: start; }
 .attach-menu button:hover { background: var(--raised); }
+.dbx-picker { min-width: min(92vw, 500px); max-width: 560px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); color: var(--ink); padding: 20px; }
+.dbx-picker::backdrop { background: rgba(0, 0, 0, .45); }
+.dbx-list { display: grid; gap: 6px; margin-top: 10px; max-height: 50vh; overflow: auto; }
+.dbx-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: start; }
+.dbx-row .small { margin-inline-start: auto; }
+.dbx-entry { align-items: center; }
 .attach-imgs { display: flex; gap: 8px; overflow-x: auto; max-width: 100%; padding: 4px 2px; scrollbar-width: thin; }
 .attach-thumb-wrap { position: relative; flex: 0 0 auto; }
 .attach-thumb-btn { border: 0; padding: 0; background: none; cursor: zoom-in; line-height: 0; border-radius: 10px; }

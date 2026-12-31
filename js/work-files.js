@@ -1,4 +1,5 @@
-import { avatar, h, icon, nameOf, rich, toast } from './ui.js';
+import { avatar, confirmBox, errText, h, icon, nameOf, promptBox, rich, toast } from './ui.js';
+import { dbxPost } from './dropbox-ui.js';
 import { fileNameOf, isPage, mimeOf } from './files.js';
 import { buildFile } from './make-file.js';
 import { t } from './i18n.js';
@@ -210,6 +211,20 @@ export function workFileCard(name, body, { by = null, compact = false } = {}) {
     compact ? null : h('p.wkf-desc', describeBody(name, body)),
     (!compact && by) ? h('span.wkf-by', avatar(by), h('span', t('wkf.createdBy', { who: nameOf(by) }))) : null);
 
+  let fileBytes = null;
+  const saveBtn = h('button.btn.quiet.small', { type: 'button', disabled: true, title: t('wkf.saveDropbox'), onclick: async () => {
+    if (!fileBytes) return;
+    try {
+      const folder = await promptBox({ title: t('wkf.saveDropbox'), label: t('dbx.folderPath'), value: '/', action: t('act.save') });
+      if (folder == null) return;
+      const target = `${folder.replace(/\/+$/, '')}/${name}`;
+      if (!await confirmBox({ title: t('wkf.saveDropbox'), body: t('dbx.uploadTo', { path: target }), action: t('wkf.saveDropbox') })) return;
+      let bin = '';
+      for (let i = 0; i < fileBytes.length; i += 0x8000) bin += String.fromCharCode(...fileBytes.subarray(i, i + 0x8000));
+      await dbxPost('/upload', { path: folder, name, content: btoa(bin) });
+      toast(t('dbx.saved'));
+    } catch (e) { toast(errText(e), true); }
+  } }, icon('dropbox'), ' ', t('wkf.saveDropbox'));
   const dl = h('a.btn.quiet.small', { download: name }, icon('download'), t('file.download'));
   const openBtn = h('button.btn.quiet.small', { type: 'button', disabled: true, onclick: () => { if (blobUrl) window.open(blobUrl, '_blank', 'noopener'); } }, icon('external'), t('wkf.open'));
   const copyBtn = h('button.btn.quiet.small', {
@@ -242,12 +257,14 @@ export function workFileCard(name, body, { by = null, compact = false } = {}) {
       bytes = new TextEncoder().encode(String(body));
     }
     blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    fileBytes = bytes;
     sizeEl.textContent = ` · ${fmtBytes(bytes.length)}`;
     statusEl.className = 'wkf-status ok';
     statusEl.textContent = t('wkf.ready');
     dl.href = blobUrl;
     openBtn.disabled = false;
     copyBtn.disabled = false;
+    saveBtn.disabled = false;
     if (group === 'images') tile.replaceChildren(h('img', { src: blobUrl, alt: name }));
     if (preview.open) fillPreview();
   })().catch(() => {
@@ -257,7 +274,7 @@ export function workFileCard(name, body, { by = null, compact = false } = {}) {
 
   return h('figure.wkf-card' + (compact ? '.compact' : ''),
     h('div.wkf-head', tile, meta, statusEl),
-    h('div.wkf-actions', dl, openBtn, copyBtn),
+    h('div.wkf-actions', dl, openBtn, copyBtn, saveBtn),
     preview);
 }
 
