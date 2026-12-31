@@ -38,15 +38,34 @@ export default {
     contentType: 'image/png',
   }),
 
-  // Audio transcription (speech-to-text) - Deepgram Nova 3
-  buildTranscription: ({ model, audio }) => ({
-    method: 'POST',
-    url: `${BASE}/run/${model}`,
-    headers: { 'content-type': 'audio/wav' },
-    body: audio,
-  }),
+  // Audio transcription (speech-to-text). Nova-3 on Workers AI defaults to
+  // en-US unless told otherwise, and its hosted languages exclude Arabic, so
+  // Arabic takes go to Whisper (JSON body, language hint, VAD pre-filter);
+  // every other language goes to Nova-3 with an explicit language or `multi`.
+  buildTranscription: ({ model, audio, language }) => {
+    if (String(model).includes('whisper')) {
+      const bytes = audio instanceof Uint8Array ? audio : new Uint8Array(audio);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return {
+        method: 'POST',
+        url: `${BASE}/run/${model}`,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ audio: btoa(bin), ...(language ? { language } : {}), vad_filter: true }),
+      };
+    }
+    const q = language ? `?language=${encodeURIComponent(language)}` : '';
+    return {
+      method: 'POST',
+      url: `${BASE}/run/${model}${q}`,
+      headers: { 'content-type': 'audio/wav' },
+      body: audio,
+    };
+  },
   parseTranscription: (json) => ({
-    text: json?.transcription || json?.text || '',
+    // Envelope shapes differ per model: Nova-3 replies { result: { transcription } },
+    // Whisper replies { result: { text } }; flat fields accepted too.
+    text: json?.result?.transcription || json?.result?.text || json?.transcription || json?.text || '',
   }),
 
   // Text-to-speech - Deepgram Aura 2. The speaker picks whose voice reads the text.

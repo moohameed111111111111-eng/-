@@ -975,6 +975,8 @@ dialog { border: 1px solid var(--line-strong); border-radius: 14px; background: 
 .call-setup-history { display: grid; gap: 4px; }
 .call-history-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .88rem; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
 .call-setup-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.call-latency { font-size: .75rem; color: #a78bfa; white-space: nowrap; }
+.call-setup-lang { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); }
 .call-mode-chip { font-size: .78rem; border: 1px solid rgba(167, 139, 250, .55); color: #c4b5fd; border-radius: 999px; padding: 2px 10px; margin-inline-start: 10px; }
 .user-tile-icon { display: inline-flex; width: 64px; height: 64px; align-items: center; justify-content: center; border-radius: 50%; background: rgba(139, 92, 246, .25); color: #c4b5fd; }
 .user-tile-icon svg { width: 34px; height: 34px; }

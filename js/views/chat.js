@@ -341,6 +341,8 @@ export async function start({ go, refreshSide, boot, query }) {
       mode: setup.mode,
       targetId: setup.targetId,
       saveHistory: setup.saveHistory,
+      callLang: setup.callLang || 'auto',
+      onInterrupt: () => (homeTaskId ? post(`/chats/${homeTaskId}/stop`).catch(() => {}) : undefined),
       sendText: async (text, opts = {}) => {
         const payload = { text, how: opts.how || 'debate', ...(opts.ai ? { ai: opts.ai } : {}), ...(opts.members?.length ? { members: opts.members } : {}) };
         const view = !homeTaskId ? await post('/chats', payload) : await post(`/chats/${homeTaskId}/say`, payload);
@@ -696,6 +698,8 @@ export default async function chat({ id, every, refreshSide, query }) {
       mode: setup.mode,
       targetId: setup.targetId,
       saveHistory: setup.saveHistory,
+      callLang: setup.callLang || 'auto',
+      onInterrupt: () => post(`/chats/${id}/stop`).catch(() => {}),
       sendText: async (text, opts = {}) => {
         const payload = { text, how: opts.how || 'debate', ...(opts.ai ? { ai: opts.ai } : {}), ...(opts.members?.length ? { members: opts.members } : {}) };
         const nv = await post(`/chats/${id}/say`, payload);

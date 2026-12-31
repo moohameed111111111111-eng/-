@@ -7,12 +7,12 @@
 import { avatar, errText, h, icon, nameOf, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { lang, t } from '../i18n.js';
-import { appendHistory, buildPlan, cleanSpoken, clearHistory, deleteHistory, loadHistory, memberAvailable, MAX_CALL_MEMBERS } from '../call-logic.js';
+import { appendHistory, buildPlan, chunkSpoken, cleanSpoken, clearHistory, deleteHistory, detectSpokenLang, loadHistory, memberAvailable, recognitionLangChain, sttRoute, MAX_CALL_MEMBERS } from '../call-logic.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const storage = () => { try { return globalThis.localStorage; } catch { return null; } };
 
-export function callView({ taskId, getTaskId = null, members = [], initialView = null, sendText, onClose, councilCall = true, mode = 'normal', targetId = null, saveHistory = false }) {
+export function callView({ taskId, getTaskId = null, members = [], initialView = null, sendText, onClose, councilCall = true, mode = 'normal', targetId = null, saveHistory = false, callLang = 'auto', onInterrupt = null }) {
   let open = true;
   let listening = false;
   let busy = false;
@@ -54,6 +54,15 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   let turnCount = 0; // completed user turns, used to rotate round-robin speaking order
   let voicePaused = false;
   let camStream = null;
+  let forceRecorder = false; // browser recognition kept failing: stay on server transcription
+  let langChain = recognitionLangChain(callLang, lang());
+  let stopPromise = Promise.resolve(); // server-side stop fired by an interruption
+  let currentUtterance = null;
+  let bargeStream = null; let bargeCtx = null; let bargeTimer = null; let bargeLoudMs = 0; let speakingSince = 0;
+  // Measured turn timings (ms), shown honestly in the call bar: hearing the
+  // user (STT), waiting for the first answer (brain), first voice audio.
+  let listenStartedAt = 0; let firstInterimAt = 0; let sendStartedAt = 0; let lastSttMs = null;
+  let turnT = { stt: null, brain: null, voice: null };
   let paintPauseBtn = () => {};
   const transcriptLines = []; // kept only so an opted-in saved record can include them
 
@@ -97,6 +106,9 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   const statusEl = h('span.call-status', t('call.active'));
   const timerEl = h('span.call-timer', '00:00');
   const netEl = h('span.call-net');
+  const latencyEl = h('span.call-latency');
+  const fmtSecs = (ms) => (ms == null ? '—' : (Math.max(0, ms) / 1000).toFixed(1));
+  function paintLatency() { if (turnT.stt != null || turnT.brain != null || turnT.voice != null) latencyEl.textContent = t('call.timing', { a: fmtSecs(turnT.stt), b: fmtSecs(turnT.brain), c: fmtSecs(turnT.voice) }); }
   const paintNet = () => {
     const n = netInfo();
     let cls = 'good'; let label = '';
@@ -156,6 +168,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     for (const m of members) setPanel(m.id, memberAvailable(m) ? 'waiting' : 'disconnected');
   };
   const paintListening = () => {
+    listenStartedAt = Date.now(); firstInterimAt = 0;
     userPanel.className = 'call-user-strip state-listening';
     userBadge.className = 'member-state state-listening';
     userBadge.textContent = t('call.state.listening');
@@ -175,16 +188,105 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     if (transcriptLines.length > 300) transcriptLines.splice(0, transcriptLines.length - 300);
   };
 
-  // Barge-in: stop the current voice at once and cancel everything queued for this turn.
+  // Barge-in: stop the current voice at once, cancel everything queued for
+  // this turn, and tell the server to abandon the generation behind it.
   function interruptTurn() {
     turnToken += 1;
     voicePaused = false;
     paintPauseBtn?.();
+    stopBargeMonitor();
+    try { window.speechSynthesis?.cancel(); } catch { /* no device voice */ }
+    currentUtterance = null;
     try { currentAudio?.pause(); } catch { /* nothing playing */ }
     audioStop?.();
     audioStop = null;
     currentAudio = null;
     speakChain = Promise.resolve();
+    try { stopPromise = Promise.resolve(onInterrupt?.()).catch(() => {}); } catch { stopPromise = Promise.resolve(); }
+    return stopPromise;
+  }
+
+  function stopBargeMonitor() {
+    if (bargeTimer) { clearInterval(bargeTimer); bargeTimer = null; }
+    bargeStream?.getTracks().forEach((tr) => { try { tr.stop(); } catch { /* already stopped */ } });
+    bargeStream = null;
+    if (bargeCtx) { bargeCtx.close().catch(() => {}); bargeCtx = null; }
+    bargeLoudMs = 0;
+    paintMic();
+  }
+
+  // Voice-activity barge-in: while a model speaks, a separate echo-cancelled
+  // microphone stream watches for sustained loud speech from the user. The
+  // model's own voice through the speaker is why the bar is deliberately
+  // high (RMS 0.09 for 400ms after a grace window) — a shout close to the
+  // mic interrupts; room echo normally does not. The mic button still works.
+  async function startBargeMonitor() {
+    if (bargeStream || !open || !micReady || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      bargeStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch { bargeStream = null; return; }
+    if (!open) { stopBargeMonitor(); return; }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) { stopBargeMonitor(); return; }
+      bargeCtx = new Ctx();
+      const src = bargeCtx.createMediaStreamSource(bargeStream);
+      const an = bargeCtx.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+      const data = new Uint8Array(an.frequencyBinCount);
+      paintMic();
+      bargeTimer = setInterval(() => {
+        if (!open || !busy) return;
+        an.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const v of data) { const n = (v - 128) / 128; sum += n * n; }
+        const rms = Math.sqrt(sum / data.length);
+        if (Date.now() - speakingSince < 700) { bargeLoudMs = 0; return; }
+        if (rms > 0.09) {
+          bargeLoudMs += 100;
+          if (bargeLoudMs >= 400) { stopBargeMonitor(); bargeIn(); }
+        } else bargeLoudMs = 0;
+      }, 100);
+    } catch { stopBargeMonitor(); }
+  }
+
+  function bargeIn() {
+    interruptTurn();
+    busy = false;
+    paintMic();
+    resetPanels();
+    autoListen = true;
+    statusEl.textContent = t('call.interrupted');
+    scheduleListening(150);
+  }
+
+  // Device-voice TTS for Arabic/French replies: the server voices are English
+  // only, so an Arabic reply read by them would be gibberish. Each member
+  // keeps a distinct pitch (the two female voices higher, the male lower).
+  function speakDevice(text, member, replyLang, token, onStart = null) {
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window)) { resolve(false); return; }
+      if (token !== turnToken || !open) { resolve(false); return; }
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = replyLang === 'ar' ? (callLang === 'ar-MA' ? 'ar-MA' : 'ar-SA') : 'fr-FR';
+      try {
+        const voices = window.speechSynthesis.getVoices();
+        const v = voices.find((x) => x.lang?.toLowerCase().startsWith(replyLang))
+          || voices.find((x) => x.lang?.toLowerCase().startsWith(u.lang.split('-')[0]));
+        if (v) u.voice = v;
+      } catch { /* voices load async; the lang tag alone still guides engines */ }
+      const voiceName = serverVoiceFor(member);
+      u.pitch = member ? ((voiceName === 'asteria' || voiceName === 'luna') ? 1.15 : 0.85) : 1;
+      u.rate = 1;
+      currentUtterance = u;
+      u.onstart = () => onStart?.();
+      u.onend = () => { if (currentUtterance === u) currentUtterance = null; resolve(true); };
+      u.onerror = () => { if (currentUtterance === u) currentUtterance = null; resolve(false); };
+      window.speechSynthesis.speak(u);
+      if (voicePaused) { try { window.speechSynthesis.pause(); } catch { /* resume later */ } }
+      setTimeout(() => resolve(true), 20000); // never stall a turn on a silent engine
+    });
   }
 
   let draftEl = null;
@@ -195,7 +297,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   };
   const clearDraft = () => { draftEl?.remove(); draftEl = null; };
 
-  async function speakWithServer(text, member, token) {
+  async function speakWithServer(text, member, token, onStart = null) {
     // On a weak connection the voice clip may not arrive first time: retry a few
     // times with backoff. The words stay in the transcript either way.
     while (voicePaused && open && token === turnToken) await wait(150);
@@ -215,6 +317,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
           audioStop = finish; // interruptTurn() resolves playback immediately
           a.onended = done(resolve);
           a.onerror = done(reject);
+          onStart?.(); // first-audio moment: synthesis latency ends here
           a.play().catch(done(reject));
           if (voicePaused) { try { a.pause(); } catch { /* not playing yet */ } }
         });
@@ -232,10 +335,26 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     const clean = cleanSpoken(text, spokenCap());
     if (!clean) return Promise.resolve();
     const token = turnToken;
+    const replyLang = detectSpokenLang(clean);
     speakChain = speakChain.then(async () => {
       if (!open || token !== turnToken) return;
       if (member) setPanel(member.id, 'speaking', clean);
-      await speakWithServer(clean, member, token);
+      void startBargeMonitor();
+      // Sentence-chunked playback: the first sentence is synthesised and
+      // spoken while the rest follows, instead of waiting for one big clip.
+      for (const chunk of chunkSpoken(clean)) {
+        if (!open || token !== turnToken) break;
+        while (voicePaused && open && token === turnToken) await wait(120);
+        if (!open || token !== turnToken) break;
+        const chunkStart = Date.now();
+        speakingSince = chunkStart;
+        const markVoice = () => { if (turnT.voice == null) { turnT.voice = Date.now() - chunkStart; paintLatency(); } };
+        const played = replyLang === 'en'
+          ? await speakWithServer(chunk, member, token, markVoice)
+          : await speakDevice(chunk, member, replyLang, token, markVoice);
+        markVoice();
+        if (!played && open && token === turnToken) { statusEl.textContent = t('call.audioFailed'); break; }
+      }
       if (!open || token !== turnToken) return;
       if (member) setPanel(member.id, memberAvailable(member) ? 'waiting' : 'disconnected');
     }).catch(() => {});
@@ -303,6 +422,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       const text = cleanSpoken(entry.text);
       if (!text) continue;
       const member = entry.member?.id ? (members.find((m) => m.id === entry.member.id) || entry.member) : entry.member;
+      if (turnT.brain == null && sendStartedAt) { turnT.brain = Date.now() - sendStartedAt; paintLatency(); }
       addLine(nameOf(member) || speakerName(member || {}), text);
       await speakText(text, member);
     }
@@ -367,7 +487,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   async function submitText(text) {
     const finalText = String(text || '').trim();
     if (!finalText || !open) return;
-    if (busy) interruptTurn(); // a new question cuts the current voice short
+    if (busy) { interruptTurn(); await stopPromise; } // a new question cuts the voice short, and the server abandons that generation
     const token = ++turnToken;
     busy = true;
     stopListening();
@@ -375,6 +495,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     addLine(t('ch.label'), finalText, true);
     statusEl.textContent = t('call.processing');
     resetPanels();
+    turnT = { stt: lastSttMs, brain: null, voice: null }; lastSttMs = null; sendStartedAt = Date.now(); paintLatency();
     const plan = buildPlan({ mode, members, targetId, turn: turnCount });
     const byId = (id) => members.find((m) => m.id === id);
     const chair = members.find((m) => m.is_chair) || members[0];
@@ -415,6 +536,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     } finally {
       if (token === turnToken) {
         busy = false;
+        stopBargeMonitor();
         paintMic();
         if (open && autoListen) scheduleListening(250); // listen again for the next turn
       }
@@ -427,7 +549,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   }
 
   function paintMic() {
-    micBtn.classList.toggle('active', listening);
+    micBtn.classList.toggle('active', listening || !!bargeStream);
     micBtn.disabled = false; // while busy it interrupts; while listening it mutes
     const label = listening ? t('call.mic.mute') : (busy ? t('call.interrupt') : t('call.mic'));
     micBtn.title = label;
@@ -458,7 +580,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       // Ask for the microphone first so permission errors are clear, then prefer the
       // browser recogniser (it needs the same permission in Chrome).
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
-      if (window.SpeechRecognition || window.webkitSpeechRecognition) {
+      if ((window.SpeechRecognition || window.webkitSpeechRecognition) && !forceRecorder) {
         if (!micReady) {
           const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
           probe.getTracks().forEach((tr) => tr.stop());
@@ -498,7 +620,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       const discard = discardNextRecording; discardNextRecording = false;
       if (discard) return;
       if (!open || !chunks.length) { if (open && autoListen) scheduleListening(300); return; }
-      statusEl.textContent = t('call.processing');
+      statusEl.textContent = t('call.recognizing');
       try {
         const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
         const audio = await new Promise((resolve, reject) => {
@@ -507,7 +629,10 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
           r.onerror = reject;
           r.readAsDataURL(blob);
         });
-        const r = await retryNet(() => post('/audio/transcribe', { provider: 'cloudflare', model: '@cf/deepgram/nova-3', audio }, { timeoutMs: 30000 }), { attempts: 3, onRetry: (n) => { statusEl.textContent = t('call.net.retry', { n }); } });
+        const route = sttRoute(callLang, lang());
+        const sttStart = Date.now();
+        const r = await retryNet(() => post('/audio/transcribe', { provider: 'cloudflare', model: route.model, audio, language: route.language }, { timeoutMs: 30000 }), { attempts: 3, onRetry: (n) => { statusEl.textContent = t('call.net.retry', { n }); } });
+        lastSttMs = Date.now() - sttStart;
         if (r.text) await submitText(r.text);
         else { statusEl.textContent = t('call.error'); if (open && autoListen) scheduleListening(600); }
       } catch (e) {
@@ -531,13 +656,19 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
         source.connect(analyser);
         const data = new Uint8Array(analyser.frequencyBinCount);
         const started = Date.now(); let lastLoud = started; let heard = false;
+        let minRms = Infinity; let thr = 0.025;
         recorderMonitor = setInterval(() => {
           if (recorder?.state !== 'recording') { cleanupRecorderMonitor(); return; }
           analyser.getByteTimeDomainData(data);
           let sum = 0; for (const v of data) { const n = (v - 128) / 128; sum += n * n; }
+          const rms = Math.sqrt(sum / data.length);
           const now = Date.now();
-          if (Math.sqrt(sum / data.length) > 0.025) { heard = true; lastLoud = now; }
-          if ((heard && now - lastLoud > 1200) || now - started > 25000) { try { recorder.stop(); } catch { /* already stopped */ } }
+          // Learn the room noise floor in the first 400ms, then listen at 3x
+          // that floor (clamped) so quiet and noisy rooms both stop cleanly.
+          if (now - started < 400) minRms = Math.min(minRms, rms);
+          thr = Math.max(0.018, Math.min(0.07, (Number.isFinite(minRms) ? minRms : 0.008) * 3));
+          if (rms > thr) { heard = true; lastLoud = now; }
+          if ((heard && now - lastLoud > 1500) || now - started > 25000) { try { recorder.stop(); } catch { /* already stopped */ } }
         }, 120);
       }
     } catch { /* without level monitoring the take stops from the mic button */ }
@@ -546,14 +677,24 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   function listenWithRecognition() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     recognition = new SR();
-    recognition.lang = lang() === 'ar' ? 'ar-SA' : 'en-US';
+    recognition.lang = langChain[0] || ''; // chosen call language, with device-locale fallbacks
     recognition.interimResults = true;
     recognition.continuous = false;
     recognition.onresult = (e) => {
       let interim = ''; let final = '';
       for (const r of e.results) { if (r.isFinal) final += r[0].transcript; else interim += r[0].transcript; }
-      if (interim) setDraft(interim);
-      if (final.trim()) { recNetFailures = 0; listening = false; paintMic(); submitText(final); }
+      if (interim) {
+        if (!firstInterimAt) firstInterimAt = Date.now();
+        setDraft(interim);
+        statusEl.textContent = t('call.recognizing');
+      }
+      if (final.trim()) {
+        recNetFailures = 0;
+        lastSttMs = firstInterimAt ? Date.now() - firstInterimAt : null;
+        listening = false;
+        paintMic();
+        submitText(final);
+      }
     };
     recognition.onerror = (e) => {
       const code = e.error || '';
@@ -562,11 +703,22 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         autoListen = false;
         statusEl.textContent = t('call.mic.error');
+      } else if (code === 'language-not-supported') {
+        if (langChain.length > 1) { langChain = langChain.slice(1); scheduleListening(500); }
+        else { forceRecorder = true; statusEl.textContent = t('call.net.retry', { n: 1 }); scheduleListening(700); }
       } else if (code === 'network') {
-        // Weak internet: keep trying to listen instead of giving up on the call.
+        // Weak internet: keep trying, and after repeated recognition failures
+        // switch to recording + server transcription instead of giving up.
         recNetFailures += 1;
-        if (recNetFailures >= 5) { autoListen = false; statusEl.textContent = t('call.net.weak'); }
-        else { statusEl.textContent = t('call.net.retry', { n: recNetFailures }); scheduleListening(1200 * recNetFailures); }
+        if (recNetFailures >= 3 && !forceRecorder) {
+          forceRecorder = true;
+          recNetFailures = 0;
+          statusEl.textContent = t('call.net.retry', { n: 1 });
+          scheduleListening(700);
+        } else {
+          statusEl.textContent = t('call.net.retry', { n: recNetFailures });
+          scheduleListening(Math.min(1200 * recNetFailures, 5000));
+        }
       } else {
         statusEl.textContent = code === 'no-speech' || code === 'aborted' || code === 'audio-capture' ? t('call.listening') : errText(code || 'INTERNAL');
         scheduleListening(500);
@@ -575,14 +727,14 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     recognition.onend = () => {
       listening = false;
       paintMic();
-      if (!busy) { clearDraft(); scheduleListening(recNetFailures ? 1200 * recNetFailures : 300); } // silence ended this turn: listen again
+      if (!busy) { clearDraft(); scheduleListening(recNetFailures ? Math.min(1200 * recNetFailures, 5000) : 300); } // silence ended this turn: listen again
     };
     try { recognition.start(); } catch {
       listening = false;
       paintMic();
       listenStartFailures += 1;
-      if (listenStartFailures >= 3) { autoListen = false; statusEl.textContent = t('call.mic.error'); }
-      else scheduleListening(600);
+      if (listenStartFailures >= 3 && !forceRecorder) { forceRecorder = true; listenStartFailures = 0; scheduleListening(700); }
+      else scheduleListening(Math.min(600 * listenStartFailures, 4000));
       return;
     }
     listenStartFailures = 0;
@@ -631,8 +783,13 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
   };
   pauseBtn.addEventListener('click', () => {
     voicePaused = !voicePaused;
-    if (voicePaused) { try { currentAudio?.pause(); } catch { /* nothing playing */ } }
-    else if (currentAudio?.paused) { currentAudio.play().catch(() => {}); }
+    if (voicePaused) {
+      try { currentAudio?.pause(); } catch { /* nothing playing */ }
+      try { window.speechSynthesis?.pause(); } catch { /* no device voice */ }
+    } else {
+      if (currentAudio?.paused) currentAudio.play().catch(() => {});
+      try { window.speechSynthesis?.resume(); } catch { /* no device voice */ }
+    }
     paintPauseBtn();
   });
   const camBtn = h('button.ctrl-btn', { type: 'button', title: t('call.camera'), 'aria-label': t('call.camera') }, icon('video'));
@@ -674,7 +831,7 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     transcriptEl,
     h('div.call-text-bar', textInput, sendBtn),
     h('div.call-controls',
-      h('div.controls-left', h('span.call-info', statusEl, timerEl, netEl)),
+      h('div.controls-left', h('span.call-info', statusEl, timerEl, netEl, latencyEl)),
       h('div.controls-center', micBtn, pauseBtn, camBtn, capBtn, textBtn, endBtn)));
 
   function startTimer() {
@@ -699,6 +856,9 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     stopStream();
     camStream?.getTracks().forEach((tr) => tr.stop());
     camStream = null;
+    stopBargeMonitor();
+    try { window.speechSynthesis?.cancel(); } catch { /* no device voice */ }
+    currentUtterance = null;
     try { currentAudio?.pause(); } catch { /* nothing playing */ }
     audioStop?.();
     audioStop = null;
@@ -743,6 +903,15 @@ export function pickCallSetup(members = []) {
     const hintEl = h('p.call-setup-hint', { hidden: true }, t('call.setup.need2'));
     const startBtn = h('button.btn.primary', { type: 'button' }, t('call.setup.start'));
     const saveBox = h('input', { type: 'checkbox' });
+    let savedLang = 'auto';
+    try { savedLang = localStorage.getItem('council.callLang') || 'auto'; } catch { /* storage unavailable */ }
+    const langSel = h('select.call-setup-lang',
+      h('option', { value: 'auto' }, t('call.lang.auto')),
+      h('option', { value: 'ar' }, t('call.lang.ar')),
+      h('option', { value: 'ar-MA' }, t('call.lang.darija')),
+      h('option', { value: 'en' }, t('call.lang.en')),
+      h('option', { value: 'fr' }, t('call.lang.fr')));
+    langSel.value = ['auto', 'ar', 'ar-MA', 'en', 'fr'].includes(savedLang) ? savedLang : 'auto';
 
     const selectedList = () => pool.filter((m) => chosen.has(m.id));
     function refresh() {
@@ -806,8 +975,9 @@ export function pickCallSetup(members = []) {
         h('div.call-setup-head', h('h2', t('call.setup.title')), h('button.call-close', { type: 'button', 'aria-label': t('act.cancel') }, icon('x'))),
         h('p.muted', t('call.setup.choose')), countEl,
         h('div.call-setup-rows', rows),
-        h('h3', t('call.setup.mode')), h('div.call-setup-modes', modeRows), targetWrap, hintEl,
+        h('h3', t('call.setup.mode')), h('div.call-setup-modes', modeRows), targetWrap, h('label.call-setup-target', `${t('call.lang.label')} `, langSel), hintEl,
         h('label.call-setup-save', saveBox, h('span', t('call.setup.save'))),
+        h('p.muted.small', t('call.lang.hint')),
         h('h3', t('call.history.title')), historyEl, clearBtn,
         h('div.call-setup-foot', h('button.btn.quiet', { type: 'button' }, t('act.cancel')), startBtn)));
     const close = (value) => { wrap.remove(); resolve(value); };
@@ -817,7 +987,8 @@ export function pickCallSetup(members = []) {
     startBtn.addEventListener('click', () => {
       const sel = selectedList();
       if (!sel.length) return;
-      close({ members: sel, mode, targetId: targetSel.value || sel[0].id, saveHistory: saveBox.checked });
+      try { localStorage.setItem('council.callLang', langSel.value); } catch { /* memory only */ }
+      close({ members: sel, mode, targetId: targetSel.value || sel[0].id, saveHistory: saveBox.checked, callLang: langSel.value });
     });
     document.body.appendChild(wrap);
     refresh();

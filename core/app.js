@@ -476,13 +476,13 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
 
   // Audio transcription (speech-to-text)
   on('POST', '/audio/transcribe', async ({ body }) => {
-    const { provider, model, audio } = body;
+    const { provider, model, audio, language } = body;
     if (!provider || !model || !audio) throw new AppError(400, 'MISSING_PARAMS');
     
     // Decode base64 audio
     const audioBuffer = Uint8Array.from(atob(audio.split(',')[1]), c => c.charCodeAt(0));
     
-    const result = await gateway.transcribeAudio({ provider, model, audio: audioBuffer });
+    const result = await gateway.transcribeAudio({ provider, model, audio: audioBuffer, language: language ? String(language).slice(0, 12) : undefined });
     
     return {
       ok: true,
