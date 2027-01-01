@@ -156,8 +156,8 @@ export function dropboxCard() {
     stateEl.className = `state${connected ? ' ok' : ''}`;
     stateEl.textContent = !st ? '…' : connected ? t('dbx.connected') : t('dbx.disconnected');
     accountEl.replaceChildren(
-      st?.fetchError ? note('bad', 'alert', `${t('dbx.statusError')} (${st.fetchError}) · v36`)
-        : st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured') + dbxMissing(st) + ' · v36')
+      st?.fetchError ? note('bad', 'alert', `${t('dbx.statusError')} (${st.fetchError}) · v37`)
+        : st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured') + dbxMissing(st) + ' · v37')
         : connected ? h('p.small', t('dbx.account', { who: [st.account?.name, st.account?.email].filter(Boolean).join(' · ') || 'Dropbox' }))
         : h('p.small.muted', t('dbx.desc')));
     actionsEl.replaceChildren(

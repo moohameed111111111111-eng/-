@@ -100,6 +100,24 @@ function openDatabase(SQL, bytes, store) {
 }
 
 async function http({ method, url, headers, body, timeoutMs, signal }) {
+  // The owner's linked Dropbox lives on this origin's server (encrypted
+  // cookie); Work's planned Dropbox actions reach it same-origin here.
+  if (String(url).startsWith('/api/dropbox/')) {
+    const c = new AbortController();
+    let late = false;
+    const id = setTimeout(() => { late = true; c.abort(); }, timeoutMs);
+    const stop = () => c.abort();
+    if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+    try {
+      const res = await fetch(url, {
+        method, body: body ?? undefined, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: c.signal,
+        headers: { 'x-council': '1', 'content-type': 'application/json', ...(headers || {}) },
+      });
+      return { status: res.status, headers: Object.fromEntries(res.headers), text: await res.text() };
+    } catch (err) {
+      throw Object.assign(new Error(late ? 'timeout' : err.message), { code: late ? 'TIMEOUT' : 'NETWORK' });
+    } finally { clearTimeout(id); signal?.removeEventListener('abort', stop); }
+  }
   const u = new URL(url);
   if (u.protocol !== 'https:' || u.port || !HOSTS.has(u.hostname)) throw fail('NETWORK');
   // xKiro refuses web pages. vercel.json passes these three paths on to it unchanged; the gateway asks for consent first.

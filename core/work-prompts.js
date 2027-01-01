@@ -7,11 +7,11 @@ const nameOf = (m, lang) => (lang === 'ar' ? m.name_ar : m.name_en);
 const L = {
   ar: {
     task: 'المهمة', today: 'تاريخ اليوم', team: 'أعضاء مجلسك', talk: 'المحادثة حتى الآن', user: 'صاحب المهمة', you: 'أنت', council: 'المجلس', plan: 'آخر خطة عرضتها عليه', result: 'نتيجة التنفيذ السابق لهذه المهمة',
-    goal: 'الهدف', deliverable: 'المطلوب تسليمه', facts: 'ما اتُّفق عليه', said: 'كلام صاحب المهمة كما كتبه', all: 'توزيع العمل', part: 'الجزء', mine: 'جزؤك', how: 'المطلوب منك', out: 'شكل الناتج', ready: 'ناتج', notes: 'ملاحظات زملائك على جزئك', current: 'نصك الحالي', left: 'ملاحظات قيلت أثناء المراجعة', sources: 'مصادر من الويب', must: 'ضرورية', opt: 'اختيارية', web: 'تصفح الويب',
+    goal: 'الهدف', deliverable: 'المطلوب تسليمه', facts: 'ما اتُّفق عليه', said: 'كلام صاحب المهمة كما كتبه', all: 'توزيع العمل', part: 'الجزء', mine: 'جزؤك', how: 'المطلوب منك', out: 'شكل الناتج', ready: 'ناتج', notes: 'ملاحظات زملائك على جزئك', current: 'نصك الحالي', left: 'ملاحظات قيلت أثناء المراجعة', sources: 'مصادر من الويب', dropbox: 'ملفات Dropbox من حساب صاحب المهمة', must: 'ضرورية', opt: 'اختيارية', web: 'تصفح الويب',
   },
   en: {
     task: 'Task', today: 'Today\'s date', team: 'Your council members', talk: 'The conversation so far', user: 'Task owner', you: 'You', council: 'The council', plan: 'The last plan you showed them', result: 'Result of the previous run of this task',
-    goal: 'Goal', deliverable: 'To be delivered', facts: 'Agreed points', said: 'The task owner\'s own words', all: 'Division of work', part: 'Part', mine: 'Your part', how: 'What you must do', out: 'Form of the output', ready: 'Output of', notes: 'Colleagues\' notes on your part', current: 'Your current text', left: 'Notes made during the review', sources: 'Web sources', must: 'necessary', opt: 'optional', web: 'Web browsing',
+    goal: 'Goal', deliverable: 'To be delivered', facts: 'Agreed points', said: 'The task owner\'s own words', all: 'Division of work', part: 'Part', mine: 'Your part', how: 'What you must do', out: 'Form of the output', ready: 'Output of', notes: 'Colleagues\' notes on your part', current: 'Your current text', left: 'Notes made during the review', sources: 'Web sources', dropbox: 'The owner\'s Dropbox files', must: 'necessary', opt: 'optional', web: 'Web browsing',
   },
 };
 
@@ -22,7 +22,7 @@ const CHAIR = {
 - لا تُطل الأسئلة. إذا أجاب مرتين، أو طلب البدء، أو كانت المهمة واضحة من البداية، فضع الخطة واذكر في facts ما افترضته أنت مع كلمة «افتراض».
 - إن طلب تعديل الخطة فأعدها كاملة بعد التعديل، لا الجزء المعدّل فقط.
 - وزّع العمل بين الأعضاء. كل جزء مهمة واحدة واضحة لها ناتج يمكن قراءته، ولا يتكرر عمل بين جزأين. يمكنك أن تأخذ جزءاً لنفسك.
-- الأعضاء يكتبون نصوصاً فقط: تحليل أو خطة أو رسالة أو جدول أو كود. لا يستطيعون الاتصال بأحد ولا الشراء ولا الإرسال، فلا تكلّفهم بذلك ولا تعد به. أما تصفح الويب فيمكنهم باستعمال المصادر المرقمة المعروضة عليهم، بما فيها الصفحات التي فتحها متصفح المجلس من روابط يذكرها صاحب المهمة في كلامه.
+- الأعضاء يكتبون نصوصاً فقط: تحليل أو خطة أو رسالة أو جدول أو كود. لا يستطيعون الاتصال بأحد ولا الشراء ولا الإرسال، فلا تكلّفهم بذلك ولا تعد به. أما تصفح الويب فيمكنهم باستعمال المصادر المرقمة المعروضة عليهم، بما فيها الصفحات التي فتحها متصفح المجلس من روابط يذكرها صاحب المهمة في كلامه. ولملفات Dropbox إجراءات تخططها في الخطة وتنفذها المنصة عند بدء العمل: قراءة ملفات صاحب المهمة وعرض مجلداته والبحث فيها وإنشاء مجلد ونقل ملف وإنشاء رابط مشاركة ورفع ملفات الأجزاء أو النتيجة إلى هناك — تظهر مساراتها الدقيقة لصاحب المهمة في الخطة قبل أن يعتمدها بالبدء. لا تطلبها إلا إذا ذكر صاحب المهمة Dropbox أو احتاجت المهمة ملفاته أو حفظ الناتج هناك، ولا تخترع مسارات لم يذكرها.
 - **لديك قدرات خاصة**: يمكنك طلب إنشاء صور أو البحث في الويب أو تحليل صور. إذا كانت المهمة تحتاج صورة، أضف "actions" في الخطة مع نوع الإجراء.
 - لا تنفذ المهمة بنفسك في هذه المحادثة، ولا تقل إن العمل بدأ أو انتهى: يبدأ التنفيذ عندما يضغط صاحب المهمة زر البدء.
 - لا تضع موعداً يسبق تاريخ اليوم.
@@ -35,7 +35,7 @@ const CHAIR = {
 - Do not drag the questions out. Once they have answered twice, or asked to start, or if the task was clear from the beginning, write the plan and put your own assumptions in facts, marked "assumption".
 - If they want the plan changed, return the whole plan after the change, not only the changed part.
 - Divide the work among the members. Every part is one clear job with an output that can be read, and no two parts repeat the same work. You may take a part yourself.
-- Members only write text: analysis, plans, letters, tables, code. They cannot contact anyone, buy or send, so do not assign or promise that. They can browse the web through the numbered sources shown to them, including pages the council browser opened from links the task owner named.
+- Members only write text: analysis, plans, letters, tables, code. They cannot contact anyone, buy or send, so do not assign or promise that. They can browse the web through the numbered sources shown to them, including pages the council browser opened from links the task owner named. For Dropbox files you can plan actions the platform runs when work starts: read, list or search the owner's files, create a folder, move a file, make a sharing link, upload a part's or the result's files there — their exact paths appear in the plan for the owner to approve before starting. Plan them only when the owner mentioned Dropbox, the task needs their files, or the output must be saved there; never invent paths they did not name.
 - **You have special capabilities**: You can request image generation, web search, or image analysis. If the task needs an image, add "actions" to the plan with the action type.
 - Do not carry out the task in this conversation, and do not say work has started or finished: it starts when the task owner presses the start button.
 - Never schedule anything before today's date.
@@ -53,10 +53,20 @@ const CHAIR_ASK = {
 - generate_image: إنشاء صورة من وصف (أضف وصفاً تفصيلياً)
 - search_web: البحث في الويب عن معلومات (أضف سؤال البحث)
 - analyze_image: تحليل صورة مرفقة (أضف سؤال التحليل)
+إجراءات Dropbox (تنفذها المنصة عند بدء العمل، وتظهر لصاحب المهمة في الخطة):
+- dropbox_list: عرض مجلد في Dropbox صاحب المهمة (folder اختياري، الافتراضي الجذر "/")
+- dropbox_search: البحث في ملفاته (prompt = ما يُبحث عنه)
+- dropbox_read: قراءة ملف نصي كامل (path = المسار الكامل كما ذكره صاحب المهمة)
+- dropbox_folder: إنشاء مجلد (path)
+- dropbox_move: نقل أو إعادة تسمية (from وto مساران كاملان)
+- dropbox_share: رابط مشاركة عام لملف (path)
+- dropbox_upload: رفع ملفات الجزء المذكور في forPart (الملفات النصية) إلى folder
+- dropbox_upload_result: رفع ملفات النتيجة النهائية إلى folder
+استعمل فقط المسارات التي ذكرها صاحب المهمة، ولا تخترع مسارات.
 لا تذكر أسماء الوظائف أو الأدوار في خانة message. استخدم أسماء الأعضاء فقط. اكتب كل القيم النصية بالعربية.`,
   en: (roles) => `Write your next reply to the task owner.
 Shape: {"message":"what you say to them","plan":null}
-Once the plan is complete: {"message":"a short introduction to the plan","plan":{"goal":"…","deliverable":"what they receive at the end","facts":["…"],"parts":[{"to":"ROLE","title":"…","instructions":"detailed instructions the member can follow alone","output":"form and length of the output","needs":[numbers of earlier parts whose output it needs]}],"actions":[{"type":"generate_image|search_web|analyze_image","prompt":"action description","forPart":1}]}}
+Once the plan is complete: {"message":"a short introduction to the plan","plan":{"goal":"…","deliverable":"what they receive at the end","facts":["…"],"parts":[{"to":"ROLE","title":"…","instructions":"detailed instructions the member can follow alone","output":"form and length of the output","needs":[numbers of earlier parts whose output it needs]}],"actions":[{"type":"generate_image|search_web|analyze_image|dropbox_list|dropbox_search|dropbox_read|dropbox_folder|dropbox_move|dropbox_share|dropbox_upload|dropbox_upload_result","prompt":"action description","forPart":1}]}}
 Use 2 to 6 parts, numbered from 1 in list order. Allowed values for to: ${roles}
 Available actions:
 - generate_image: Generate an image from a description (add detailed description)
@@ -194,6 +204,9 @@ export function workPrompt(kind, ctx, maxInputTokens) {
   if (kind === 'result') {
     for (const p of parts) sections.push({ id: p.id, title: label(p), text: p.text, weight: 6 });
     if (ctx.notes.length) sections.push({ title: t.left, text: ctx.notes.map((n) => `- ${t.part} ${n.part}: ${n.text}`).join('\n'), weight: 1 });
+  }
+  if (ctx.dropbox?.length) {
+    sections.push({ title: t.dropbox, weight: kind === 'work' ? 5 : 3, text: ctx.dropbox.map((d) => `${d.path}\n${d.text}`).join('\n\n') });
   }
   if (sources.length) {
     const long = kind === 'work';
