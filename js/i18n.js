@@ -3,6 +3,7 @@ const D = {
   'nav.debate': ['النقاش والاعتراضات', 'Debate & objections'], 'nav.decisions': ['القرارات والنتائج', 'Decisions & results'],
   'nav.members': ['أعضاء المجلس', 'Council members'], 'nav.api': ['مفاتيح API', 'API keys'], 'nav.monitor': ['الاستخدام', 'Usage'],
   'nav.settings': ['الإعدادات', 'Settings'], 'nav.browser': ['المتصفح', 'Browser'],
+  'nav.workspace': ['مساحة العمل', 'Workspace'], 'nav.setup': ['الإعداد والاتصالات', 'Setup & connections'],
   'act.theme': ['تبديل الوضع الداكن والفاتح', 'Switch dark and light'], 'act.lang': ['English', 'العربية'],
   'act.cancel': ['إلغاء', 'Cancel'], 'act.save': ['حفظ', 'Save'], 'act.delete': ['حذف', 'Delete'], 'act.retry': ['إعادة المحاولة', 'Try again'],
   'act.resume': ['استئناف النقاش', 'Resume the debate'], 'act.show': ['إظهار المفتاح', 'Show key'], 'act.hide': ['إخفاء المفتاح', 'Hide key'],
