@@ -235,14 +235,17 @@ export class ConversationMemory {
     if (this.events.length > this.maxEvents) this.events.splice(0, this.events.length - this.maxEvents);
   }
 
-  // Weighted recent topic (half-life ~45s), so an outfit sticks while the
-  // conversation stays on a subject and fades when it moves on.
+  // Weighted recent topic, decaying by message order (newest weighs
+  // most) so an outfit sticks while the conversation stays on a subject
+  // but a genuine topic change takes over after a couple of messages —
+  // wall-clock decay alone would lag far behind fast exchanges.
   dominantTopic(now = Date.now()) {
     const scores = {};
-    for (const e of this.events) {
+    for (let i = this.events.length - 1, pos = 0; i >= 0 && pos < 10; i--, pos++) {
+      const e = this.events[i];
       if (!e.topic) continue;
       const age = Math.max(0, now - e.at) / 1000;
-      scores[e.topic] = (scores[e.topic] || 0) + (0.4 + e.topicScore) * Math.exp(-age / 45);
+      scores[e.topic] = (scores[e.topic] || 0) + (0.4 + e.topicScore) * Math.pow(0.72, pos) * Math.exp(-age / 180);
     }
     let best = null;
     let score = 0;
