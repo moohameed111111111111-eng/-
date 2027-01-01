@@ -4,6 +4,9 @@ import { t } from '../i18n.js';
 import { by, hasSearch, outcomeText, searchBody, sourceItem, splitSources } from './common.js';
 import { collectCreated, dropboxResultsPanel, filesPanel, outputsSection, workContent } from '../work-files.js';
 import { decisionMarkdown } from './decisions.js';
+import { buildCharacterHead } from '../character.js';
+import { analyze, profileFor, selectEmoji } from '../character-engine.js';
+import { reactionBar } from '../reactions.js';
 
 // One debate or one divided task inside a conversation: the steps the council took, then its answer.
 // The steps open and close by themselves while the council works, until the reader opens or closes one.
@@ -81,7 +84,18 @@ export function runView(first, { onchange }) {
       default: return [h('p', r.content)];
     }
   }
-  const speech = (r, ...body) => { const x = member(r.member_id); return h('article.speech', { class: `s-${x?.role_key} ${r.status}`, ...dirOf(m.language) }, h('span.who', avatar(x)), h('div', by(r, h('b', nameOf(x))), body)); };
+  const speech = (r, ...body) => {
+    const x = member(r.member_id);
+    const profile = profileFor(x);
+    const a = analyze(r.content || '', { profile });
+    const head = x ? buildCharacterHead(x, {
+      emotion: a.emotion === 'idle' ? 'calm' : a.emotion,
+      intensity: a.intensity,
+      outfit: a.topicScore >= 1.4 ? a.outfit : 'none',
+    }) : avatar(x);
+    return h('article.speech', { class: `s-${x?.role_key} ${r.status}`, ...dirOf(m.language) }, h('span.who', head),
+      h('div', by(r, h('b', nameOf(x))), body, reactionBar({ msgKey: `run:${m.id}:${r.id}`, autoEmoji: selectEmoji(a.emotion, a.intensity, { profile, seed: r.content || '' }) })));
+  };
 
   function debateBody(stage, round) {
     if (!round) return { body: [] };

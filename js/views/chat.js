@@ -9,6 +9,9 @@ import { t } from '../i18n.js';
 import { by, outcomeText, statusTag } from './common.js';
 import { codePanel } from './providers.js';
 import { runView } from './run.js';
+import { buildCharacterHead } from '../character.js';
+import { analyze, profileFor, selectEmoji } from '../character-engine.js';
+import { reactionBar } from '../reactions.js';
 
 // ---- new: export chat to Markdown ----
 function chatMarkdown(v) {
@@ -450,12 +453,35 @@ export default async function chat({ id, every, refreshSide, query }) {
           : !v.busy && h('div.row', h('button.btn.primary', { type: 'button', onclick: act(async () => { await post(`/tasks/${id}/chair/start`); follow = true; take(await get(`/chats/${id}`)); refreshSide(); toEnd(); }) }, icon('play'), t('ch.start')), h('span.muted.small', t('ch.change'))));
   }
 
+  // The speaking member as a living head: its face/outfit come from the
+  // context engine reading this very message (emotion + topic), and the
+  // same analysis may earn the character's selective emoji reaction.
+  const autoEmojiFor = (text, member) => {
+    const profile = profileFor(member);
+    const a = analyze(text || '', { profile });
+    return selectEmoji(a.emotion, a.intensity, { profile, seed: text || '' });
+  };
+
+  function characterFor(m) {
+    const profile = profileFor(m);
+    const a = analyze(m.content || '', { profile });
+    return {
+      head: buildCharacterHead(m, {
+        emotion: a.emotion === 'idle' ? 'calm' : a.emotion,
+        intensity: a.intensity,
+        outfit: a.topicScore >= 1.4 ? a.outfit : 'none',
+      }),
+      autoEmoji: selectEmoji(a.emotion, a.intensity, { profile, seed: m.content || '' }),
+    };
+  }
+
   function chairSays(m) {
-    return h('article.speech', { class: `s-${m.role_key}`, ...dirOf(v.language) }, h('span.who', avatar(m)),
+    const ch = characterFor(m);
+    return h('article.speech', { class: `s-${m.role_key}`, ...dirOf(v.language) }, h('span.who', ch.head),
       h('div', by(m, h('span', h('b', said(nameOf(m))))), rich(m.content),
         m.browsed?.length ? h('div.browsed', h('p.muted.small', icon('globe'), ' ', t('ch.browsed')),
           h('div.row', m.browsed.map((x) => link(`#/browser?url=${encodeURIComponent(x.url)}`, h('bdi', x.failed ? `${hostOf(x.url)} · ${t('br.failedOpen')}` : (x.title || hostOf(x.url))))))) : null,
-        m.plan ? planCard(m) : h('footer.tools', copyButton(() => m.content))));
+        m.plan ? planCard(m) : h('footer.tools', copyButton(() => m.content), reactionBar({ msgKey: `${id}:${m.id}`, autoEmoji: ch.autoEmoji }))));
   }
 
   function node(m) {
@@ -469,7 +495,7 @@ export default async function chat({ id, every, refreshSide, query }) {
     const timeEl = m.created_at ? h('span.msg-time', fmt.time(m.created_at)) : null;
     if (nodes.get(m.id)?.key !== key) nodes.set(m.id, { key, el: m.type === 'user' ? h('div.mine', { dir: 'auto' }, h('p', m.content), m.attachments?.length ? h('div.mine-files', m.attachments.map((f) => isImageFile(f)
           ? h('figure.mine-img', h('img.mine-thumb', { src: f.content, alt: f.name, loading: 'lazy' }), h('figcaption', `${f.name}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`))
-          : h('span.mine-file', '📎 ', h('span.mine-fname', f.name), h('span.mine-fsub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)))) : null, timeEl) : chairSays(m) });
+          : h('span.mine-file', '📎 ', h('span.mine-fname', f.name), h('span.mine-fsub', `${fileKind(f)}${f.size ? ` \u00b7 ${fmtSize(f.size)}` : ''}`)))) : null, timeEl, reactionBar({ msgKey: `${id}:${m.id}`, autoEmoji: autoEmojiFor(m.content, v.members.find((x) => x.is_chair) || v.members[0]) })) : chairSays(m) });
     return nodes.get(m.id).el;
   }
 

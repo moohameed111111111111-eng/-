@@ -1,4 +1,5 @@
-import { act, avatar, briefOf, confirmBox, errText, field, h, icon, nameOf, toast } from '../ui.js';
+import { act, briefOf, confirmBox, errText, field, h, icon, nameOf, toast } from '../ui.js';
+import { buildCharacter } from '../character.js';
 import { get, post, put } from '../api.js';
 import { t } from '../i18n.js';
 import { head } from './common.js';
@@ -42,7 +43,7 @@ function card(m, providers, reload) {
     toast(t('saved')); reload();
   });
   return h('form.panel', { class: `s-${m.role_key}`, onsubmit: save, novalidate: true },
-    h('div.card-head', h('span.disc', avatar(m)), h('div', h('h2.name', nameOf(m)))),
+    h('div.card-head', h('span.disc.char-disc', buildCharacter(m).wrap), h('div', h('h2.name', nameOf(m)))),
     h('p.state', { class: m.blocker ? 'warn' : 'ok' }, m.blocker ? errText(m.blocker) : t('mb.ready')),
     h('div.split', field(t('mb.name.ar'), ar), field(t('mb.name.en'), en)),
     h('div.split', field(t('mb.prov'), prov), h('div.field', field(t('mb.model'), model), hint)),
