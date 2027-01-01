@@ -1204,6 +1204,13 @@ button.wkc-ev:hover { background: var(--raised); border-color: var(--line); }
 .int-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .int .btn.primary { background: linear-gradient(135deg, var(--int-accent-deep), var(--int-accent)); border-color: transparent; color: #fff; }
 .int .btn.primary:hover:not(:disabled) { filter: brightness(1.12); }
+/* OAuth in flight: from the tap (and on the verified return) the button
+   itself turns violet and pulses with a spinner — "Linking…" — instead
+   of the page silently reloading. Overrides .btn:disabled dimming. */
+.btn.int-connect.is-linking { opacity: 1; cursor: progress; background: linear-gradient(135deg, var(--int-accent-deep), var(--int-accent)); border-color: transparent; color: #fff; box-shadow: 0 8px 22px rgba(124, 58, 237, .5); animation: intLinkPulse 1.1s ease-in-out infinite; }
+.int-spinner { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: intSpin .7s linear infinite; }
+@keyframes intSpin { to { transform: rotate(360deg); } }
+@keyframes intLinkPulse { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
 .int-empty { color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 12px; padding: 16px; text-align: center; }
 .int-manage { display: grid; }
 .int-mrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--line); }
