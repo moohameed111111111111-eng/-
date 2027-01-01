@@ -156,7 +156,8 @@ export function dropboxCard() {
     stateEl.className = `state${connected ? ' ok' : ''}`;
     stateEl.textContent = !st ? '…' : connected ? t('dbx.connected') : t('dbx.disconnected');
     accountEl.replaceChildren(
-      st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured') + dbxMissing(st))
+      st?.fetchError ? note('bad', 'alert', `${t('dbx.statusError')} (${st.fetchError}) · v35`)
+        : st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured') + dbxMissing(st) + ' · v35')
         : connected ? h('p.small', t('dbx.account', { who: [st.account?.name, st.account?.email].filter(Boolean).join(' · ') || 'Dropbox' }))
         : h('p.small.muted', t('dbx.desc')));
     actionsEl.replaceChildren(
@@ -178,7 +179,15 @@ export function dropboxCard() {
     actionsEl,
     browserEl);
   renderStatus();
-  dbxStatus().then((r) => { st = r; renderStatus(); }).catch(() => { st = { configured: false, connected: false, account: null }; renderStatus(); });
+  dbxStatus().then((r) => {
+    // A reply without shape (e.g. an empty/blocked response) is a fetch
+    // failure, not "not configured" — show it as such with its code.
+    st = r && typeof r === 'object' && 'configured' in r ? r : { configured: false, connected: false, account: null, fetchError: 'EMPTY_REPLY' };
+    renderStatus();
+  }).catch((e) => {
+    st = { configured: false, connected: false, account: null, fetchError: `${e?.code || 'NETWORK'}${e?.status ? ` HTTP ${e.status}` : ''}` };
+    renderStatus();
+  });
   return root;
 }
 

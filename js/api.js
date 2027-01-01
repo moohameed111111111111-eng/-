@@ -50,7 +50,7 @@ export async function api(method, path, body, opts = {}) {
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
     res = await fetch(`/api${path}`, {
-      method, body: body === undefined ? undefined : JSON.stringify(body),
+      method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
       signal: ctrl?.signal,
       headers: { 'x-council': '1', 'content-type': 'application/json', ...(token ? { 'x-council-token': token } : {}) },
     });
