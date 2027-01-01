@@ -146,6 +146,10 @@ function getDropbox() {
       appKey: process.env.DROPBOX_APP_KEY?.trim() || '',
       appSecret: process.env.DROPBOX_APP_SECRET?.trim() || '',
       tokenKey: process.env.DROPBOX_TOKEN_KEY?.trim() || '',
+      // Fixed registered callback (public URL, not a secret): linking must
+      // return to the production domain even when started from a preview
+      // host, whose origin Dropbox would reject as unregistered.
+      redirectUri: process.env.DROPBOX_REDIRECT_URI?.trim() || '',
     });
   }
   return dropboxService;
@@ -160,6 +164,7 @@ function getGoogle() {
       clientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
       clientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || '',
       tokenKey: process.env.GOOGLE_TOKEN_KEY?.trim() || '',
+      redirectUri: process.env.GOOGLE_REDIRECT_URI?.trim() || '',
     });
   }
   return googleService;
