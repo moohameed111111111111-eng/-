@@ -2,6 +2,8 @@
 export const ICONS = {
   "bot": "<path d=\"M12 8V4H8\" /><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\" /><path d=\"M2 14h2\" /><path d=\"M20 14h2\" /><path d=\"M15 13v2\" /><path d=\"M9 13v2\" />",
   "faces": "<circle cx=\"12\" cy=\"12\" r=\"9\" /><path d=\"M8.5 14.5s1.2 1.8 3.5 1.8 3.5-1.8 3.5-1.8\" /><circle cx=\"9\" cy=\"9.5\" r=\"0.7\" fill=\"currentColor\" stroke=\"none\" /><circle cx=\"15\" cy=\"9.5\" r=\"0.7\" fill=\"currentColor\" stroke=\"none\" />",
+  "reviewer": "<path d=\"m16 18 6-6-6-6\" /><path d=\"m8 6-6 6 6 6\" />",
+  "challenger": "<path d=\"M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5\" /><path d=\"M9 18h6\" /><path d=\"M10 22h4\" />",
   "send": "<path d=\"m5 12 7-7 7 7\" /><path d=\"M12 19V5\" />",
   "clip": "<path d=\"M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48\" />",
   "menu": "<path d=\"M4 5h16\" /><path d=\"M4 12h16\" /><path d=\"M4 19h16\" />",

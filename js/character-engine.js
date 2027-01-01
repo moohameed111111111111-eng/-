@@ -127,6 +127,8 @@ export const PROFILES = {
   researcher: { express: 0.65, emoji: 0.5, amp: 0.9, bias: { curiosity: 0.35, surprise: 0.2, joy: 0.15 } },
   engineer: { express: 0.55, emoji: 0.35, amp: 0.8, bias: { calm: 0.2, thinking: 0.25, pride: 0.2 } },
   ai: { express: 0.65, emoji: 0.5, amp: 0.9, bias: {} },
+  reviewer: { express: 0.6, emoji: 0.3, amp: 0.75, bias: { thinking: 0.35, confusion: 0.25, calm: 0.15 } },
+  challenger: { express: 0.8, emoji: 0.35, amp: 1.05, bias: { curiosity: 0.25, confusion: 0.3, thinking: 0.2 }, damp: { joy: 0.55, excitement: 0.45, pride: 0.6 } },
 };
 export const DEFAULT_PROFILE = { express: 0.6, emoji: 0.4, amp: 0.85, bias: {} };
 export const profileFor = (member) => PROFILES[member?.role_key] || DEFAULT_PROFILE;

@@ -63,6 +63,12 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     db.tx(() => {
       const t = now();
       if (!db.get('SELECT id FROM members LIMIT 1')) DEFAULT_MEMBERS.forEach((m) => insertMember(m, t));
+      // Seats added in later versions join existing councils too: insert
+      // only what is missing, never overwrite the owner's edits (name,
+      // persona, model, enabled) on seats that already exist.
+      DEFAULT_MEMBERS.forEach((m) => {
+        if (!db.get('SELECT id FROM members WHERE id = ?', [m.id])) insertMember(m, t);
+      });
       // One-time migration: reset all member names to clean defaults (no job titles)
       DEFAULT_MEMBERS.forEach((d) => {
         db.run('UPDATE members SET name_ar = ?, name_en = ? WHERE id = ?', [d.name_ar, d.name_en, d.id]);
@@ -86,8 +92,8 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   function insertMember(m, t) {
     db.run(
       `INSERT INTO members (id, seat, role_key, name_ar, name_en, brief_ar, brief_en, persona, provider_id, model, enabled, is_chair, updated_at)
-       VALUES (?,?,?,?,?,?,?,'',?,?,1,?,?)`,
-      [m.id, m.seat, m.role_key, m.name_ar, m.name_en, m.brief_ar, m.brief_en, m.provider_id, m.model, m.is_chair, t],
+       VALUES (?,?,?,?,?,?,?, ?,?,?,1,?,?)`,
+      [m.id, m.seat, m.role_key, m.name_ar, m.name_en, m.brief_ar, m.brief_en, m.persona || '', m.provider_id, m.model, m.is_chair, t],
     );
   }
 
@@ -780,8 +786,8 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
   on('POST', '/members/:id/reset', ({ p }) => {
     const d = DEFAULT_MEMBERS.find((x) => x.id === p.id);
     must(d);
-    db.run(`UPDATE members SET name_ar=?, name_en=?, persona='', provider_id=?, model=?, updated_at=? WHERE id=?`,
-      [d.name_ar, d.name_en, d.provider_id, d.model, now(), p.id]);
+    db.run(`UPDATE members SET name_ar=?, name_en=?, persona=?, provider_id=?, model=?, updated_at=? WHERE id=?`,
+      [d.name_ar, d.name_en, d.persona || '', d.provider_id, d.model, now(), p.id]);
     return db.all('SELECT * FROM members ORDER BY seat').map(memberView);
   });
 

@@ -16,11 +16,14 @@ const PALETTES = {
   liam: { fur: '#F3CE9B', inner: '#FBEED3', muzzle: '#FFFBF2', shirt: '#D97706', accent: '#B45309', bot: false },
   bear: { fur: '#D8BFA6', inner: '#F1E6DA', muzzle: '#FBF6EF', shirt: '#8B5CF6', accent: '#6D28D9', bot: false },
   bot: { fur: '#C7D2E0', inner: '#E8EEF6', muzzle: '#EEF3FA', shirt: '#64748B', accent: '#38BDF8', bot: true },
+  reviewer: { fur: '#BFE3D0', inner: '#E8F7EF', muzzle: '#F7FCF9', shirt: '#0E7C66', accent: '#0B5C4D', bot: false },
+  challenger: { fur: '#F6C6B8', inner: '#FDEEE9', muzzle: '#FFF7F4', shirt: '#D9534F', accent: '#B33936', bot: false },
 };
 
 export function paletteFor(member) {
   if (!member) return PALETTES.bear;
   if (member.avatar && PALETTES[member.avatar]) return PALETTES[member.avatar];
+  if (member.role_key && PALETTES[member.role_key]) return PALETTES[member.role_key];
   if (member.role_key === 'ai' || !member.avatar) return PALETTES.bot;
   return PALETTES.bear;
 }
