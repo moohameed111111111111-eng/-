@@ -12,6 +12,7 @@ import { runView } from './run.js';
 import { buildCharacterHead } from '../character.js';
 import { analyze, profileFor, selectEmoji } from '../character-engine.js';
 import { reactionBar } from '../reactions.js';
+import { createBrowser } from '../browser-widget.js';
 
 // ---- new: export chat to Markdown ----
 function chatMarkdown(v) {
@@ -437,6 +438,49 @@ export default async function chat({ id, every, refreshSide, query }) {
   const dock = composer({ key: id, est, way: wayNow(), ai: picked || await findAi(v.ai?.id), refreshSide, callMembers: v.members, send: say, stop: async () => { take(await post(`/chats/${id}/stop`)); refreshSide(); }, onRedirectWork: () => { newWay = 'work'; location.hash = '#/'; }, onStartCall: openCall });
   const quick = h('button.btn', { type: 'button', onclick: act(() => say({ text: t('ch.now.text'), how: 'task' })) }, t('ch.now'));
 
+  // ---- Work browser panel: the council's browsing, live, beside the task ----
+  // Hidden until the council actually browses (or the user opens it): the
+  // chair's page fetches stream in as v.browsing steps while it works, and
+  // the pages it read open as tabs here when the reply lands.
+  const browserWidget = createBrowser({});
+  const browseStepsEl = h('ol.wk-browse-steps', { hidden: true });
+  let browsePanelOpen = false;
+  let browseUserClosed = false;
+  const seenBrowseUrls = new Set();
+  function setBrowsePanel(open, byUser = false) {
+    browsePanelOpen = open;
+    browseUserClosed = open ? false : byUser;
+    browserPanelEl.hidden = !open;
+  }
+  const browserPanelEl = h('section.wk-browser', { hidden: true, 'aria-label': t('br.panel') },
+    h('div.wk-browser-head',
+      h('b', icon('globe'), ' ', t('br.panel')),
+      h('span.grow'),
+      h('button.btn.quiet.square', { type: 'button', 'aria-label': t('br.expand'), title: t('br.expand'), onclick: () => browserPanelEl.classList.toggle('expanded') }, icon('expand')),
+      h('button.btn.quiet.square', { type: 'button', 'aria-label': t('side.close'), title: t('side.close'), onclick: () => setBrowsePanel(false, true) }, icon('x'))),
+    browseStepsEl,
+    ...browserWidget.el);
+  const browseStepLabel = (x) => (x.stage === 'search' ? t('br.step.search', { q: x.query || '' })
+    : x.stage === 'fail' ? t('br.step.fail', { host: hostOf(x.url || '') })
+    : x.stage === 'follow' ? t('br.step.follow', { title: x.title || hostOf(x.url || '') })
+    : t('br.step.open', { title: x.title || hostOf(x.url || '') }));
+  function syncBrowsePanel() {
+    const steps = v.browsing || [];
+    browseStepsEl.replaceChildren(...steps.map((x) => h('li', icon('globe'), ' ', h('bdi', browseStepLabel(x)))));
+    browseStepsEl.hidden = !steps.length;
+    if (steps.length && !browsePanelOpen && !browseUserClosed) setBrowsePanel(true);
+    const lastChair = [...v.items].reverse().find((m) => m.type === 'chair' && m.browsed?.length);
+    if (!lastChair) return;
+    let opened = false;
+    for (const pg of lastChair.browsed) {
+      if (pg.failed || seenBrowseUrls.has(pg.url)) continue;
+      seenBrowseUrls.add(pg.url);
+      browserWidget.openNewTab(pg.url, { activate: !opened });
+      opened = true;
+    }
+    if (opened && !browsePanelOpen && !browseUserClosed) setBrowsePanel(true);
+  }
+
   function planCard(m) {
     const p = m.plan;
     const newest = v.items.filter((x) => x.plan).at(-1)?.id === m.id;
@@ -709,6 +753,7 @@ export default async function chat({ id, every, refreshSide, query }) {
     const text = speaker || v.busy?.ai ? t('ch.writing', { who: v.busy.ai || nameOf(speaker) }) : run ? t(`sg.${run.stage}`) : was?.busy ? t('ch.ready') : '';
     if (live.textContent !== text) live.textContent = text;
     if (isWorkPage) { paintWorkTop(); paintWorkCenter(); paintWorkDrawer(); }
+    syncBrowsePanel();
   }
 
   // The page follows new text while the reader is at its end. A finished answer is shown from its first line.
@@ -779,11 +824,12 @@ export default async function chat({ id, every, refreshSide, query }) {
   const toolbar = h('div.chat-toolbar',
     h('div.tools-left', h('span.msg-time', icon('clock'), fmt.dateTime(v.items.at(-1)?.created_at || Date.now()))),
     h('div.tools-right',
+      h('button.btn.quiet', { type: 'button', onclick: () => setBrowsePanel(!browsePanelOpen, true), title: t('br.panel'), 'aria-label': t('br.panel') }, icon('globe'), h('span.sr', t('br.panel'))),
       h('button.btn.quiet', { type: 'button', onclick: act(async () => exportChat(v)), title: t('act.export'), 'aria-label': t('act.export') }, icon('download'), h('span.sr', t('act.export')))));
 
   return {
     title: v.title, kind: 'chat', bar: [h('h1', { tabindex: '-1' }, said(v.title))],
-    el: isWorkPage ? [wcTopEl, wcCenterEl, toolbar, log, live, dock.el, callContainer] : [toolbar, log, live, dock.el, callContainer],
+    el: isWorkPage ? [wcTopEl, wcCenterEl, toolbar, log, browserPanelEl, live, dock.el, callContainer] : [toolbar, log, browserPanelEl, live, dock.el, callContainer],
     ready: () => {
       dock.grow(); if (mouse()) dock.box.focus({ preventScroll: true });
       if (v.busy) toEnd(); else { const asked = v.items.findLast((m) => m.type === 'user'); if (v.items.length > 2) nodes.get(asked.id).el.scrollIntoView({ block: 'start' }); }

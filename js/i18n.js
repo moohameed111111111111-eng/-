@@ -162,6 +162,11 @@ const D = {
   'br.councilAnswer': ['جواب المجلس', 'Council answer'],
   'br.openChat': ['فتح المحادثة الكاملة', 'Open the full chat'],
   'br.failedOpen': ['تعذّر فتحه', 'could not open'],
+  'br.panel': ['متصفح المجلس', "Council browser"], 'br.expand': ['توسيع', 'Expand'],
+  'br.savePage': ['حفظ الصفحة في مساحة العمل', 'Save page to the workspace'],
+  'br.step.search': ['يبحث عن: {q}', 'Searching for: {q}'], 'br.step.open': ['يفتح: {title}', 'Opening: {title}'],
+  'br.step.follow': ['يتبع رابطاً: {title}', 'Following a link: {title}'], 'br.step.fail': ['تعذّر فتح {host}', 'Could not open {host}'],
+  'fl.origin.browser': ['من المتصفح', 'From the browser'],
   'br.noneVisited': ['لم يفتح المجلس صفحات جديدة لهذا الطلب.', 'The council opened no new pages for this request.'],
   'ch.browsed': ['صفحات قرأها المجلس من الويب', 'Pages the council read from the web'],
 

@@ -15,6 +15,7 @@ export class Chair {
   constructor({ db, gateway, now = Date.now, getSetting, wait = sleep, onError = () => {} }) {
     Object.assign(this, { db, gateway, now, getSetting, wait, onError });
     this.running = new Map(); // taskId -> { controller, done, member, until }
+    this.browseLive = new Map(); // taskId -> [{stage,query?,url?,title?}] live browse steps for the Work panel
   }
 
   touch(taskId) { this.db.run('UPDATE briefs SET rev = rev + 1, updated_at = ? WHERE task_id = ?', [this.now(), taskId]); }
@@ -122,13 +123,14 @@ export class Chair {
           const last = [...history].reverse().find((x) => x.author === 'user');
           const wantsFile = asksForFile(last?.content);
           // The council browser enters the named sites (or searches and enters the best pages) before the reply.
-          const browsed = wantsBrowse(last?.content) ? await this.#browse(last.content, signal) : null;
+          const browsed = wantsBrowse(last?.content) ? await this.#browse(task.id, last.content, signal) : null;
           const web = browsed ? browseContext(browsed, lang) : '';
           const prompt = answerPrompt({ task, lang, today, chair: m, members, messages: history, alone: m.role_key === 'ai', web }, p.maxInputTokens);
           // A file must be whole, so its reply is not asked to be short; the output cap and the continuation still apply.
           const cap = this.gateway.outputCap(m.provider_id, m.model);
           const out = await this.#answer((user) => ask(prompt, user, false), prompt.user, lang, cap, (wantsFile || web) ? cap : p.maxOutputTokens, wantsFile, !!web);
           this.#store(task.id, m, { message: out.text, plan: null, browsed }, out);
+          this.browseLive.delete(task.id);
           return;
         }
         const run = this.db.get(`SELECT w.content FROM work_replies w JOIN meetings x ON x.id = w.meeting_id WHERE x.task_id = ? AND x.status = 'completed' AND w.kind = 'result' AND w.status = 'ok' ORDER BY w.created_at DESC, w.rowid DESC LIMIT 1`, [task.id]);
@@ -137,7 +139,7 @@ export class Chair {
         const able = members.filter((x) => !this.gateway.blocker(x.provider_id, x.model));
         const ableRoles = able.map((x) => x.role_key);
         const lastUser = [...messages].reverse().find((x) => x.author === 'user');
-        const browsed = wantsBrowse(lastUser?.content) ? await this.#browse(lastUser.content, signal) : null;
+        const browsed = wantsBrowse(lastUser?.content) ? await this.#browse(task.id, lastUser.content, signal) : null;
         const web = browsed ? browseContext(browsed, lang) : '';
         const prompt = chairPrompt({ task, lang, today, chair: m, members: able, messages: transcript(this.db, task, lang, { results: false }), plan, result: run?.content, web }, p.maxInputTokens);
         const call = (user) => ask(prompt, user);
@@ -151,12 +153,14 @@ export class Chair {
         if (!data && !/^\s*[{[`]/.test(out.text)) data = { message: clean(out.text, 3000), plan: null };
         if (!data) throw Object.assign(new Error('UNREADABLE'), { code: 'UNREADABLE' });
         this.#store(task.id, m, { ...data, browsed }, out);
+        this.browseLive.delete(task.id);
         // Execute actions if the plan includes them (generate images, search web, etc.)
         if (data.plan?.actions?.length) {
           data.plan.actionResults = await this.#executeActions(task.id, data.plan.actions, signal);
         }
         return;
       } catch (err) {
+        this.browseLive.delete(task.id); // a failed attempt must not leave stale steps on screen
         if (signal.aborted || err.code === 'ABORTED') throw Object.assign(new Error('STOPPED_BY_USER'), { code: 'STOPPED_BY_USER' });
         if (!err.code) throw err;
         last = err;
@@ -167,7 +171,17 @@ export class Chair {
 
   // Open the sites the owner named (or search + enter pages) before a reply; null when nothing was browsed.
   // The caller turns it into prompt context with browseContext() and keeps the page list for the UI.
-  async #browse(text, signal) {
+  async #browse(taskId, text, signal) {
+    const steps = [];
+    this.browseLive.set(taskId, steps);
+    const onStep = (x) => {
+      // de-duplicate consecutive identical steps (search/open of the same url)
+      const prev = steps.at(-1);
+      if (prev && prev.stage === x.stage && prev.url === x.url && prev.query === x.query) return;
+      steps.push(x);
+      if (steps.length > 12) steps.splice(0, steps.length - 12);
+      this.touch(taskId); // bump the chat revision so polling clients see the step now
+    };
     try {
       return await browseFor({
         search: async (q) => {
@@ -175,7 +189,7 @@ export class Chair {
           const r = await this.gateway.search({ query: q, maxResults: 6, purpose: 'browser', signal });
           return r.results || [];
         },
-      }, text);
+      }, text, { onStep });
     } catch { return null; }
   }
 

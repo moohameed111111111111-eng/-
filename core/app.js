@@ -418,6 +418,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
       }),
       members: db.all('SELECT * FROM members ORDER BY seat').map(memberView),
       busy: busy ? { kind: 'chair', member_id: busy.member, ai: busy.ai, until: busy.until } : run ? { kind: 'meeting', id: run.id } : null,
+      browsing: busy ? (chair.browseLive?.get(id) || null) : null,
       error: busy ? null : db.get('SELECT error FROM briefs WHERE task_id = ?', [id])?.error ?? null,
     };
   }
@@ -464,7 +465,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     db.run('INSERT INTO tasks (id, title, description, language, created_at, updated_at) VALUES (?,?,?,?,?,?)', [id, title, description, language, now(), now()]);
     try { return say(id, { text, how: body.how, ai: body.ai, attachments: body.attachments }); } catch (err) { db.run('DELETE FROM tasks WHERE id = ?', [id]); throw err; } // nothing was asked, so nothing is kept
   });
-  on('GET', '/chats/:id', ({ p, q }) => { const rev = chatRev(p.id); return q.rev === rev ? { unchanged: true, rev } : chatView(p.id); });
+  on('GET', '/chats/:id', ({ p, q }) => { const rev = chatRev(p.id); const live = chair.browseLive?.get(p.id); return q.rev === rev && !live?.length ? { unchanged: true, rev } : chatView(p.id); });
   on('POST', '/chats/:id/say', ({ p, body }) => say(p.id, body));
   on('POST', '/chats/:id/stop', async ({ p }) => {
     const r = chair.running.get(p.id); const m = running(p.id);
@@ -627,7 +628,7 @@ export function createApp({ db, http, vault, now = Date.now, wait, platform = 's
     const sample = /html|text\/|application\/(json|xml)/i.test(ct) ? asText(fetched.bytes.subarray(0, 65536), ct) : '';
     const reason = botBlockReason(fetched.status, sample);
     if (fetched.status < 200 || fetched.status >= 300) return page(502, proxyErrorHtml(fetched.url, reason || 'fetch'), 'text/html; charset=utf-8');
-    if (reason === 'bot' && /html/i.test(ct)) return page(502, proxyErrorHtml(fetched.url, 'bot'), 'text/html; charset=utf-8');
+    if ((reason === 'bot' || reason === 'login') && /html/i.test(ct)) return page(502, proxyErrorHtml(fetched.url, reason), 'text/html; charset=utf-8');
     if (/html|application\/xhtml/i.test(ct) || (!ct && /^\s*(<!doctype html|<html)/i.test(sample))) {
       return page(200, rewriteHtmlForProxy(asText(fetched.bytes, ct), fetched.url), 'text/html; charset=utf-8');
     }

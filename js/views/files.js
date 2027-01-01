@@ -23,7 +23,7 @@ const KIND_ICON = { page: 'globe', image: 'eye', slides: 'screen', code: 'review
 const kindIcon = (name) => KIND_ICON[kindOf(name)] || 'file';
 const fmtBytes = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(2)} MB`);
 const fmtDate = (ts) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const ORIGIN = { ai: 'fl.origin.ai', chat: 'fl.origin.chat', work: 'fl.origin.work', import: 'fl.origin.import', manual: 'fl.origin.manual' };
+const ORIGIN = { ai: 'fl.origin.ai', chat: 'fl.origin.chat', work: 'fl.origin.work', import: 'fl.origin.import', manual: 'fl.origin.manual', browser: 'fl.origin.browser' };
 
 // Real bytes for download/Drive: builder-source kinds are built into true
 // docx/xlsx/pptx/pdf/zip bytes; blobs are the imported bytes themselves.
