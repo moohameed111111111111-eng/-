@@ -145,12 +145,18 @@ export function dropboxCard() {
     pathEl, body);
   browserEl.addEventListener('toggle', () => { if (browserEl.open) paint(); });
 
+  const dbxMissing = (s) => {
+    if (!s || (s.appKeySet !== false && s.appSecretSet !== false && s.tokenKeySet !== false)) return '';
+    const missing = [['DROPBOX_APP_KEY', s.appKeySet], ['DROPBOX_APP_SECRET', s.appSecretSet], ['DROPBOX_TOKEN_KEY', s.tokenKeySet]].filter(([, v]) => v === false).map(([k]) => k);
+    return missing.length ? ` (${missing.join(', ')})` : '';
+  };
+
   function renderStatus() {
     const connected = Boolean(st?.connected);
     stateEl.className = `state${connected ? ' ok' : ''}`;
     stateEl.textContent = !st ? '…' : connected ? t('dbx.connected') : t('dbx.disconnected');
     accountEl.replaceChildren(
-      st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured'))
+      st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured') + dbxMissing(st))
         : connected ? h('p.small', t('dbx.account', { who: [st.account?.name, st.account?.email].filter(Boolean).join(' · ') || 'Dropbox' }))
         : h('p.small.muted', t('dbx.desc')));
     actionsEl.replaceChildren(

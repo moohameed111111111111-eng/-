@@ -260,9 +260,12 @@ export function createDropboxService({ appKey = '', appSecret = '', tokenKey = '
       // cross-site page cannot set without a preflight) — never by navigation.
       if (headers['x-council'] !== '1') fail(403, 'BAD_ORIGIN', 'Refused: not called from the app');
       if (path === '/status' && method === 'GET') {
-        if (!configured) return respond(200, { configured: false, connected: false, account: null });
+        // Presence booleans only (never values): lets the owner see exactly
+        // which env var is missing without exposing any secret.
+        const presence = { appKeySet: Boolean(appKey), appSecretSet: Boolean(appSecret), tokenKeySet: Boolean(tokenKey) };
+        if (!configured) return { status: 200, json: { configured: false, connected: false, account: null, ...presence }, headers: { 'cache-control': 'no-store' } };
         conn = await decryptConn(cookieOf(headers));
-        return respond(200, { configured: true, connected: Boolean(conn), account: conn ? { name: conn.name || '', email: conn.email || '' } : null });
+        return { status: 200, json: { configured: true, connected: Boolean(conn), account: conn ? { name: conn.name || '', email: conn.email || '' } : null, ...presence }, headers: { 'cache-control': 'no-store' } };
       }
       if (!configured) fail(503, 'DROPBOX_NOT_CONFIGURED', 'Dropbox is not configured on the server');
       conn = await decryptConn(cookieOf(headers));
