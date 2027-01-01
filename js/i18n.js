@@ -137,6 +137,7 @@ const D = {
   'sep.redirected': ['طلبُك من أعمال Work، فحوّلناه إلى هناك مع نصّه ومرفقاته.', 'Your request is a Work job, so we moved it there with its text and attachments.'],
   'ch.call': ['مكالمة', 'Call'],
   'ch.now': ['ضع الخطة الآن', 'Write the plan now'], 'ch.now.text': ['ضع الخطة الآن بما لديك من معلومات.', 'Write the plan now with the information you have.'],
+  'ch.react.add': ['أضف تفاعلاً', 'Add reaction'], 'ch.react.auto': ['تفاعل الشخصية التلقائي', "The character's automatic reaction"], 'ch.react.remove': ['أزل تفاعلي', 'Remove my reaction'], 'ch.react.search': ['ابحث بالرمز أو الاسم…', 'Search by symbol or name…'],
   'ch.plan': ['الخطة وتوزيع العمل', 'Plan and division of work'], 'ch.goal': ['الهدف', 'Goal'], 'ch.deliver': ['ما ستستلمه', 'What you receive'], 'ch.facts': ['ما اتُّفق عليه', 'Agreed points'], 'ch.after': ['يبدأ بعد الجزء {n}', 'Starts after part {n}'], 'ch.detail': ['تعليمات الرئيس لهذا العضو', 'The chair\'s instructions'], 'ch.output': ['شكل الناتج', 'Form of the output'],
   'ch.start': ['وزّع المهام وابدأ', 'Divide the work and start'], 'ch.change': ['لتغيير شيء، اكتبه للرئيس في الأسفل.', 'To change something, write it to the chair below.'], 'ch.old': ['خطة سابقة حلّت محلها خطة أحدث.', 'An earlier plan, replaced by a newer one.'],
   'ch.failed': ['لم يصل رد: {why}', 'No reply came: {why}'], 'ch.stopped': ['ألغيت الرد. رسالتك محفوظة.', 'You cancelled the reply. Your message is kept.'], 'ch.pick': ['اختر رئيساً آخر', 'Choose another chair'],

@@ -7,6 +7,8 @@
 import { avatar, errText, h, icon, nameOf, toast } from '../ui.js';
 import { get, post } from '../api.js';
 import { lang, t } from '../i18n.js';
+import { buildCharacter } from '../character.js';
+import { CharacterBrain } from '../character-engine.js';
 import { appendHistory, buildPlan, chunkSpoken, cleanSpoken, clearHistory, deleteHistory, detectSpokenLang, edgeVoiceFor, loadHistory, memberAvailable, recognitionLangChain, speechEntries, sttRoute, MAX_CALL_MEMBERS } from '../call-logic.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -148,15 +150,34 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     userIcon,
     h('div.panel-info', h('span.member-name', t('call.you')), userBadge),
     userVideo);
+  // Living characters: each panel gets a rigged figure + its own brain.
+  // The brain reads every line (user, self, others) and drives the rig.
+  const driveRig = (p) => { if (p?.rig && p?.brain) p.rig.applyBrain(p.brain.snapshot()); };
+  const showEmoji = (p, emoji) => {
+    if (!p?.emojiEl || !emoji) return;
+    p.emojiEl.textContent = emoji;
+    p.emojiEl.hidden = false;
+    p.emojiEl.classList.remove('show');
+    void p.emojiEl.offsetWidth; // restart the pop animation
+    p.emojiEl.classList.add('show');
+    clearTimeout(p.emojiTimer);
+    p.emojiTimer = setTimeout(() => { p.emojiEl.classList.remove('show'); p.emojiEl.hidden = true; }, 2600);
+  };
   for (const m of members) {
     const state = memberAvailable(m) ? 'waiting' : 'disconnected';
     const badge = h('span.member-state', t(`call.state.${state}`));
     const bubble = h('div.member-text', { hidden: true });
+    const rig = buildCharacter(m, { emotion: state === 'disconnected' ? 'sadness' : 'calm' });
+    const brain = new CharacterBrain(m);
+    if (state === 'disconnected') brain.say('sadness', 0.4, 60000);
+    const emojiEl = h('span.call-emoji', { 'aria-hidden': 'true', hidden: true });
     const el = h('div.member-panel', { 'data-member': m.id },
-      h('div.panel-avatar', avatar(m)),
+      h('div.panel-avatar', rig.wrap),
       h('div.panel-info', h('span.member-name', nameOf(m)), badge),
-      bubble);
-    panels.set(m.id, { el, badge, bubble });
+      bubble, emojiEl);
+    const entry = { el, badge, bubble, rig, brain, emojiEl, emojiTimer: null };
+    panels.set(m.id, entry);
+    driveRig(entry);
     grid.appendChild(el);
   }
 
@@ -168,6 +189,34 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     p.badge.textContent = t(`call.state.${state}`) || state;
     if (state === 'speaking' && text) { p.bubble.hidden = false; p.bubble.textContent = text; }
     else if (state !== 'speaking') p.bubble.hidden = true;
+    // Drive the living character from the same events the panel shows:
+    // the speaker talks and emotes from their own words, everyone else
+    // watches them and reacts (mildly, by priority) to the content.
+    if (p.rig && p.brain) {
+      if (state === 'speaking') {
+        p.brain.setTalking(true);
+        p.brain.observe(text || '', { from: 'self', strength: 1 });
+        driveRig(p);
+        const myIdx = members.findIndex((m) => m.id === memberId);
+        for (const [oid, op] of panels) {
+          if (oid === memberId || !op.rig || !op.brain) continue;
+          const od = op.brain.observe(text || '', { from: 'other', strength: 0.55 });
+          op.brain.setTalking(false);
+          driveRig(op);
+          if (od.emoji) showEmoji(op, od.emoji);
+          const oi = members.findIndex((m) => m.id === oid);
+          op.rig.lookAt(Math.sign(myIdx - oi) || 0);
+        }
+      } else {
+        p.brain.setTalking(false);
+        if (state === 'thinking') p.brain.say('thinking', 0.65, 6000);
+        else if (state === 'listening') p.brain.say('curiosity', 0.45, 5000);
+        else if (state === 'disconnected') p.brain.say('sadness', 0.4, 60000);
+        else p.brain.tick();
+        driveRig(p);
+        if (state === 'waiting') p.rig.lookAt(null);
+      }
+    }
   };
   const resetPanels = () => {
     userPanel.className = 'call-user-strip';
@@ -194,6 +243,17 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
     transcriptLines.push({ who: String(who || ''), text: String(text || '').slice(0, 2000), mine: !!mine });
     if (transcriptLines.length > 300) transcriptLines.splice(0, transcriptLines.length - 300);
+    // The user's own lines land on every character: expressions, outfits
+    // for topics, and occasionally a selective emoji reaction bubble.
+    if (mine) {
+      for (const p of panels.values()) {
+        if (!p.brain) continue;
+        const d = p.brain.observe(text, { from: 'user', strength: 1 });
+        p.brain.setTalking(false);
+        driveRig(p);
+        if (d.emoji) showEmoji(p, d.emoji);
+      }
+    }
   };
 
   // Barge-in: stop the current voice at once, cancel everything queued for
@@ -957,6 +1017,10 @@ export function callView({ taskId, getTaskId = null, members = [], initialView =
         mode, members: members.map((m) => nameOf(m) || m.id), lines: transcriptLines.slice(),
       });
       toast(t('call.saved'));
+    }
+    for (const p of panels.values()) {
+      clearTimeout(p.emojiTimer);
+      p.rig?.dispose();
     }
     onClose?.();
   }

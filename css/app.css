@@ -1211,6 +1211,45 @@ button.wkc-ev:hover { background: var(--raised); border-color: var(--line); }
 .int-spinner { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: intSpin .7s linear infinite; }
 @keyframes intSpin { to { transform: rotate(360deg); } }
 @keyframes intLinkPulse { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
+
+/* living characters (js/character.js): rigged SVG figures animated by JS
+   (stage) or CSS blink/bob (mini heads in chat rows) */
+.char-rig { display: block; width: 100%; height: 100%; }
+.char-svg { width: 100%; height: 100%; display: block; }
+.char-eye, .char-brow-l, .char-brow-r { transform-box: fill-box; transform-origin: center; }
+.panel-avatar .char-rig { width: 92px; height: auto; aspect-ratio: 240 / 256; margin-inline: auto; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .35)); }
+.member-panel.state-speaking .panel-avatar .char-rig { animation: avatarPulse 1.5s ease-in-out infinite; }
+.member-panel.state-disconnected .panel-avatar .char-rig { filter: grayscale(.8); }
+.disc.char-disc { width: 88px; height: 88px; border-radius: 24px; overflow: hidden; background: var(--raised); }
+.disc.char-disc .char-rig { width: 100%; height: 100%; }
+.who .char-head { width: 100%; height: 100%; display: block; border-radius: 50%; overflow: hidden; }
+.char-head-svg { width: 100%; height: 100%; display: block; animation: charBob 3.4s ease-in-out infinite alternate; }
+.char-head .char-eye { animation: charBlink 4.8s infinite; }
+@keyframes charBob { from { transform: translateY(0); } to { transform: translateY(1.6px); } }
+@keyframes charBlink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.12); } }
+.call-emoji { position: absolute; top: 8px; inset-inline-end: 10px; font-size: 27px; line-height: 1; opacity: 0; transform: translateY(8px) scale(.5); transition: opacity .22s ease, transform .28s cubic-bezier(.34,1.56,.64,1); pointer-events: none; filter: drop-shadow(0 4px 8px rgba(0,0,0,.4)); z-index: 3; }
+.call-emoji.show { opacity: 1; transform: translateY(0) scale(1); }
+.member-panel { position: relative; }
+
+/* emoji reactions (js/reactions.js) */
+.react-bar { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; vertical-align: middle; }
+.react-chips { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.react-chip { min-width: 30px; height: 30px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--raised); font-size: 15px; line-height: 1; display: inline-grid; place-items: center; color: var(--ink); }
+.react-chip.auto { border-style: dashed; opacity: .92; }
+button.react-chip.mine { cursor: pointer; }
+button.react-chip.mine:hover { border-color: var(--primary); }
+.react-add { width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--line-strong); background: transparent; color: var(--muted); display: inline-grid; place-items: center; cursor: pointer; flex: none; }
+.react-add:hover { color: var(--ink); border-color: var(--primary); }
+.react-add .icon { width: 14px; height: 14px; }
+.react-pickerwrap { display: block; width: 100%; }
+.react-pickerwrap[hidden] { display: none; }
+.react-picker { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 10px 28px rgba(0, 0, 0, .25); }
+.react-search { width: 100%; }
+.react-common { display: flex; flex-wrap: wrap; gap: 1px; padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
+.react-grid { display: grid; grid-template-columns: repeat(auto-fill, 34px); gap: 1px; max-height: 196px; overflow-y: auto; overscroll-behavior: contain; }
+.react-emoji { width: 34px; height: 34px; font-size: 19px; line-height: 1; background: none; border: 0; border-radius: 9px; cursor: pointer; padding: 0; display: grid; place-items: center; }
+.react-emoji:hover, .react-emoji:focus-visible { background: var(--raised); }
+.react-bar.open .react-add { color: var(--primary-ink); background: var(--primary); border-color: transparent; }
 .int-empty { color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 12px; padding: 16px; text-align: center; }
 .int-manage { display: grid; }
 .int-mrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--line); }
