@@ -148,19 +148,31 @@ function getDropbox() {
 export default async function handler(req, res) {
   try {
     const url = new URL(req.url || '/', 'http://localhost');
-    if (url.pathname === '/api/ai') return await handleAi(req, res, url);
-    if (url.pathname.startsWith('/api/dropbox/')) {
+    // Some hosts surface catch-all segments without the /api prefix (or in a
+    // query param at the bare /api root). Normalize to the /api-prefixed
+    // shape every route below (core and Dropbox) expects, so the same
+    // handler works whichever way the platform routes the request.
+    let pathname = url.pathname;
+    const seg = url.searchParams.get('path') || url.searchParams.get('__path');
+    const segUsed = Boolean((pathname === '/' || pathname === '/api' || pathname === '/api/') && seg);
+    if (segUsed) pathname = `/api/${seg.replace(/^\/+/, '')}`;
+    else if (!pathname.startsWith('/api/')) pathname = `/api${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
+    const query = Object.fromEntries(url.searchParams);
+    if (segUsed) { delete query.path; delete query.__path; }
+    if (pathname === '/api/ai') return await handleAi(req, res, url);
+    if (pathname.startsWith('/api/dropbox/')) {
       const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
       const host = req.headers?.host || url.host;
       const r = await getDropbox().handle({
         method: (req.method || 'GET').toUpperCase(),
-        path: url.pathname,
-        query: Object.fromEntries(url.searchParams),
+        path: pathname,
+        query,
         headers: req.headers || {},
         body: parseBody(req),
         origin: `${proto}://${host}`,
       });
       for (const [k, v] of Object.entries(r.headers || {})) res.setHeader(k, v);
+      if (!r.json && r.status >= 400) return res.status(r.status).json({ error: { code: 'NOT_FOUND', message: 'No such Dropbox route' } });
       if (!r.json) return res.status(r.status).send('');
       return res.status(r.status).json(r.json);
     }
