@@ -113,8 +113,10 @@ const tokensOf = (s) => new Set(String(s || '').toLowerCase().match(/[\u0600-\u0
 // Open the named sites (plus a matching link inside them), or search and enter
 // the best pages. deps.search(query) -> [{url,title,snippet}] is tried first;
 // deps.read(url) -> {title,text,links,url} defaults to readPage.
-export async function browseFor(deps = {}, text, { search = true, maxPages = 4 } = {}) {
+export async function browseFor(deps = {}, text, { search = true, maxPages = 4, onStep = null } = {}) {
   const read = deps.read || readPage;
+  // Live progress for the Work UI: {stage:'search'|'open'|'follow'|'fail', query?, url?, title?}
+  const step = (x) => { try { onStep?.(x); } catch { /* progress is best-effort */ } };
   const pages = []; const failures = []; const seen = new Set();
   const push = (p, fallbackUrl) => {
     const url = p.url || fallbackUrl;
@@ -123,17 +125,20 @@ export async function browseFor(deps = {}, text, { search = true, maxPages = 4 }
     pages.push({ title: p.title || url, url, text: String(p.text || '').slice(0, 16000), links: p.links || [] });
   };
   for (const url of urlsIn(text).slice(0, 3)) {
-    try { push(await read(url), url); } catch { failures.push(url); }
+    step({ stage: 'open', url });
+    try { const pg = await read(url); push(pg, url); step({ stage: 'open', url, title: pg.title || url }); } catch { failures.push(url); step({ stage: 'fail', url }); }
   }
   const searchIntent = /(ابحث|فتش|بحث عن|search|look up|find)/i.test(String(text || ''));
   if (search && (searchIntent || (!pages.length && wantsBrowse(text)))) {
     const q = browseQuery(text);
     if (q) {
+      step({ stage: 'search', query: q });
       let results = [];
       try { results = (await deps.search?.(q)) || []; } catch { results = []; }
       if (!results.length) { try { results = await duckSearch(q); } catch { results = []; } }
       for (const r of results.slice(0, 3)) {
         if (pages.length >= maxPages) break;
+        step({ stage: 'open', url: r.url, title: r.title || r.url });
         try { push(await read(r.url), r.url); }
         catch { push({ title: r.title || r.url, url: r.url, text: r.snippet || '', links: [] }, r.url); }
       }
@@ -158,7 +163,8 @@ export async function browseFor(deps = {}, text, { search = true, maxPages = 4 }
     if (wantFollow && !picks.length) picks = candidates.filter((c) => c.articleish).slice(0, 1);
     for (const pick of picks) {
       if (pages.length >= maxPages) break;
-      try { push(await read(pick.url), pick.url); } catch { failures.push(pick.url); }
+      step({ stage: 'follow', url: pick.url, title: pick.text || pick.url });
+      try { push(await read(pick.url), pick.url); } catch { failures.push(pick.url); step({ stage: 'fail', url: pick.url }); }
     }
   }
   return { pages, failures };

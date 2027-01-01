@@ -226,12 +226,14 @@ export function rewriteHtmlForProxy(html, pageUrl) {
 }
 
 const BOT_MARKERS = /(cf-challenge|challenge-platform|just a moment|attention required|are you (?:a )?robot|verify (?:that )?you are (?:a )?human|complete the captcha|security check to access|checking your browser|enable javascript and cookies)/i;
+const LOGIN_MARKERS = /(type\s*=["']password["']|name\s*=\s*["']password["']|autocomplete\s*=\s*["']current-password["']|sign in to continue|log in to continue|تسجيل الدخول للمتابعة|سجّل الدخول)/i;
 
 // Why a fetched page must not be shown as-is: 'bot' when the site blocks
 // automated visitors, 'blocked' for plain refusals and login walls, else null.
 export function botBlockReason(status, text) {
   const s = status || 0;
   if (BOT_MARKERS.test(String(text || '').slice(0, 200000))) return 'bot';
+  if (LOGIN_MARKERS.test(String(text || '').slice(0, 200000))) return 'login';
   if (s === 401 || s === 403 || s === 429) return 'blocked';
   return null;
 }
@@ -245,6 +247,7 @@ export function proxyErrorHtml(url, reason = 'fetch') {
   const REASONS = {
     bot: ['هذا الموقع يمنع الزيارات الآلية (الروبوتات) فلا يمكن عرضه هنا.', 'This site blocks automated visitors (bots), so it cannot be shown here.'],
     blocked: ['رفض الموقع هذا الطلب — كثير من المواقع ترفض الزيارات الآلية أو تطلب تسجيل الدخول.', 'The site refused this request — many sites refuse automated visits or require sign-in.'],
+    login: ['هذه الصفحة تطلب تسجيل الدخول. المتصفح المدمج لا يرسل بيانات دخولك ولا يحفظ الجلسات لأسباب أمنية — سجّل دخولك في متصفحك الخارجي، أو جرّب وضع «نص الصفحة» فقد يقرأ المحتوى العام.', 'This page requires sign-in. The built-in browser never sends your credentials or keeps sessions, for security — sign in in your own browser, or try Page text mode, which may still read the public content.'],
     invalid: ['هذا الرابط غير مسموح أو غير صحيح.', 'This address is not allowed or is invalid.'],
     type: ['هذا النوع من الملفات لا يُعرض داخل المتصفح.', 'This kind of file cannot be displayed in the browser.'],
     fetch: ['تعذّر تحميل الصفحة. قد يكون الموقع متوقفاً أو الشبكة ضعيفة.', 'The page could not be loaded. The site may be down or the network weak.'],
