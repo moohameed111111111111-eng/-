@@ -233,7 +233,7 @@ const D = {
   'int.statusError': ['تعذر التحقق', 'Could not verify'],
   'int.statusErrorDetail': ['تعذر جلب حالة الاتصال من الخادم. أعد فتح الصفحة، وإذا بقيت الرسالة صوّرها.', 'Could not fetch the connection status from the server. Reopen the page; if it stays, screenshot it.'],
   'int.needsSetup': ['يحتاج إعداد OAuth', 'Needs OAuth setup'],
-  'int.connect': ['ربط التطبيق', 'Link app'], 'int.manage': ['إدارة الاتصال', 'Manage connection'],
+  'int.connect': ['ربط التطبيق', 'Link app'], 'int.linking': ['جارٍ الربط…', 'Linking…'], 'int.manage': ['إدارة الاتصال', 'Manage connection'],
   'int.reconnect': ['إعادة الربط', 'Reconnect'], 'int.close': ['إغلاق', 'Close'],
   'int.account': ['الحساب المرتبط: {who}', 'Linked account: {who}'],
   'int.loadingTools': ['جارٍ تحميل بيانات الحساب…', 'Loading account data…'],

@@ -15,6 +15,23 @@ const START_URL = {
   drive: googleStartUrl('drive'),
   youtube: googleStartUrl('youtube'),
 };
+// While an OAuth link is in flight the browser leaves for the provider
+// and returns with a full page load, which reads like a mysterious
+// reload. Remember the tap in sessionStorage so every connect button can
+// turn into a pulsing violet "Linking…" button from the tap until the
+// status check on return confirms the link (or its absence).
+const LINKING_MS = 10 * 60 * 1000;
+const linkingKey = (id) => `council:linking:${id}`;
+function markLinking(id) { try { sessionStorage.setItem(linkingKey(id), String(Date.now())); } catch { /* storage blocked: the tap still paints violet */ } }
+function clearLinking(id) { try { sessionStorage.removeItem(linkingKey(id)); } catch { /* ignore */ } }
+function linkingActive(id) {
+  try {
+    const at = Number(sessionStorage.getItem(linkingKey(id)) || 0);
+    if (!at) return false;
+    if (Date.now() - at > LINKING_MS) { clearLinking(id); return false; }
+    return true;
+  } catch { return false; }
+}
 const shownFetchError = (e) => (e?.status
   ? `${e.code && e.code !== 'INTERNAL' ? `${e.code} HTTP ` : 'HTTP '}${e.status}`
   : (e?.code || 'NETWORK'));
@@ -101,6 +118,26 @@ export function integrationsSection() {
 
   const logo = (app, size = 34) => h('span.int-logo', h('img', { src: app.logo, alt: '', width: size, height: size, loading: 'lazy' }));
 
+  // The OAuth connect control: a plain anchor until tapped (or while a
+  // just-returned link is being verified), then a disabled violet
+  // pulsing "Linking…" button until the status proves it connected.
+  function connectControl(id, { kind = 'primary', reconnect = false, withIcon = true } = {}) {
+    if (linkingActive(id)) {
+      return h(`button.btn.${kind}.int-connect.is-linking`, {
+        type: 'button', disabled: true, 'aria-busy': 'true',
+      }, h('span.int-spinner', { 'aria-hidden': 'true' }), ' ', t('int.linking'));
+    }
+    return h(`a.btn.${kind}.int-connect`, {
+      href: START_URL[id],
+      onclick: (e) => {
+        markLinking(id);
+        e.currentTarget.classList.add('is-linking');
+        e.currentTarget.setAttribute('aria-busy', 'true');
+        e.currentTarget.replaceChildren(h('span.int-spinner', { 'aria-hidden': 'true' }), ' ', t('int.linking'));
+      },
+    }, withIcon ? icon('plus') : null, withIcon ? ' ' : '', t(reconnect ? 'int.reconnect' : 'int.connect'));
+  }
+
   function openDetail(id) {
     selected = selected === id ? null : id;
     renderDetail();
@@ -126,12 +163,14 @@ export function integrationsSection() {
       actions.append(
         h('button.btn.primary', { type: 'button', onclick: () => openDetail(app.id) }, icon('settings'), ' ', t('int.manage')),
         h('button.btn.quiet', { type: 'button', onclick: act(() => disconnectApp(app.id)) }, t('dbx.disconnect')));
-    } else if (st.phase === 'ready' && st.configured) {
-      actions.append(h('a.btn.primary', { href: START_URL[app.id] }, icon('plus'), ' ', t('int.connect')));
-    } else if (st.phase === 'ready') {
-      actions.append(h('button.btn', { type: 'button', disabled: true }, icon('lock'), ' ', t('int.connect')));
     } else if (st.phase === 'error') {
       actions.append(h('button.btn', { type: 'button', onclick: act(async () => { await loadStatuses(); }) }, icon('search'), ' ', t('act.retry')));
+    } else if (linkingActive(app.id)) {
+      actions.append(connectControl(app.id));
+    } else if (st.phase === 'ready' && st.configured) {
+      actions.append(connectControl(app.id));
+    } else if (st.phase === 'ready') {
+      actions.append(h('button.btn', { type: 'button', disabled: true }, icon('lock'), ' ', t('int.connect')));
     } else {
       actions.append(h('button.btn', { type: 'button', disabled: true }, t('int.checking')));
     }
@@ -166,10 +205,12 @@ export function integrationsSection() {
         h('button.btn.quiet', { type: 'button', onclick: () => openDetail(app.id) }, t('int.manage')));
       if (st.connected) {
         actions.append(
-          h('a.btn.quiet', { href: START_URL[app.id] }, t('int.reconnect')),
+          connectControl(app.id, { kind: 'quiet', reconnect: true, withIcon: false }),
           h('button.btn.quiet.danger-inline', { type: 'button', onclick: act(() => disconnectApp(app.id)) }, t('dbx.disconnect')));
+      } else if (linkingActive(app.id) && st.phase !== 'error') {
+        actions.append(connectControl(app.id, { kind: 'quiet', withIcon: false }));
       } else if (st.phase === 'ready' && st.configured) {
-        actions.append(h('a.btn.quiet', { href: START_URL[app.id] }, t('int.connect')));
+        actions.append(connectControl(app.id, { kind: 'quiet', withIcon: false }));
       }
       return h('div.int-mrow',
         logo(app, 28),
@@ -207,7 +248,9 @@ export function integrationsSection() {
     if (st.phase === 'error') {
       actions.append(h('button.btn', { type: 'button', onclick: act(async () => { await loadStatuses(); }) }, t('act.retry')));
     } else if (st.phase === 'ready' && st.configured) {
-      actions.append(h('a.btn.primary', { href: START_URL[app.id] }, st.connected ? t('int.reconnect') : t('int.connect')));
+      actions.append(connectControl(app.id, { reconnect: st.connected }));
+    } else if (linkingActive(app.id)) {
+      actions.append(connectControl(app.id));
     }
     if (st.connected) {
       actions.append(h('button.btn.quiet', { type: 'button', onclick: act(() => disconnectApp(app.id)) }, t('dbx.disconnect')));
@@ -273,6 +316,7 @@ export function integrationsSection() {
       if (goog) goog = { ...goog, [id]: { connected: false, account: null } };
     }
     delete extra[id];
+    clearLinking(id);
     renderGrids();
     renderDetail();
     toast(t('int.disconnected', { app: app.name }));
@@ -292,6 +336,14 @@ export function integrationsSection() {
       goog = { configured: false, fetchError: shownFetchError(e), drive: { connected: false, account: null }, youtube: { connected: false, account: null } };
     });
     await Promise.allSettled([dbxP, googP]);
+    // A resolved status ends any violet "Linking…" state: connected
+    // clears it, and ready-but-not-connected means the provider came
+    // back without a link (cancelled/failed), so the normal Link
+    // button returns instead of a button stuck on "Linking…".
+    for (const app of INTEGRATION_APPS) {
+      const st = statusOf(app.id);
+      if (st.connected || st.phase === 'ready') clearLinking(app.id);
+    }
     renderGrids();
     renderDetail();
   }
