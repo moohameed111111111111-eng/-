@@ -8,6 +8,7 @@ import { decision, decisions } from './views/decisions.js';
 import members from './views/members.js';
 import providers from './views/providers.js';
 import integrationsPage from './views/integrations.js';
+import charactersPage from './views/characters.js';
 import monitor from './views/monitor.js';
 import browser from './views/browser.js';
 import { nf, settings } from './views/settings.js';
@@ -16,7 +17,7 @@ const ROUTES = [
   [/^\/?$/, home, 'home'], [/^\/c\/([\w-]+)$/, chat, 'chat'],
   [/^\/decisions$/, decisions, 'decisions'], [/^\/decisions\/([\w-]+)$/, decision, 'decisions'], [/^\/debate$/, debate, 'decisions'],
   [/^\/ais$/, ais, 'ais'], [/^\/browser$/, browser, 'browser'], [/^\/join\/([\w-]+)$/, join, 'ais'],
-  [/^\/members$/, members, 'members'], [/^\/api$/, providers, 'api'], [/^\/integrations$/, integrationsPage, 'integrations'], [/^\/monitor$/, monitor, 'monitor'], [/^\/settings$/, settings, 'settings'],
+  [/^\/members$/, members, 'members'], [/^\/api$/, providers, 'api'], [/^\/integrations$/, integrationsPage, 'integrations'], [/^\/characters$/, charactersPage, 'characters'], [/^\/monitor$/, monitor, 'monitor'], [/^\/settings$/, settings, 'settings'],
   [/^\/meetings\/([\w-]+)$/, oldSession], [/^\/chair\/([\w-]+)$/, oldTask], [/^\/new(?:\/([\w-]+))?$/, oldTask], [/^\/(?:meetings|history|more)$/, oldTask],
 ];
 const SETUP = ['settings', 'members', 'api', 'integrations', 'monitor'];
@@ -136,6 +137,7 @@ function shell() {
     nav('ais', '#/ais', 'bot', t('nav.ais')),
     nav('browser', '#/browser', 'globe', t('nav.browser')),
     nav('decisions', '#/decisions', 'decisions', t('nav.decisions')),
+    nav('characters', '#/characters', 'faces', t('nav.characters')),
     h('div.find', icon('search'), search),
     list,
     h('div.side-foot', h('p.group.side-label', t('nav.setup')), nav('integrations', '#/integrations', 'apps', t('nav.integrations')), conn, h('div.row', nav('settings', '#/settings', 'settings', t('nav.settings')), theme, language)));
