@@ -6,6 +6,10 @@
       "destination": "/api/dbx?__seg=dropbox/:seg*"
     },
     {
+      "source": "/api/google/:seg*",
+      "destination": "/api/gog?__seg=google/:seg*"
+    },
+    {
       "source": "/relay/xkiro/v1/models",
       "destination": "https://api.xkiro.com/v1/models"
     },

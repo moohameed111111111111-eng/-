@@ -34,7 +34,7 @@ const togglePin = (id) => { const p = getPins(); const i = p.indexOf(id); if (i 
 function paintTheme(theme) {
   const light = theme === 'light' || (theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  document.querySelector('meta[name=theme-color]').content = light ? '#fbfcfb' : '#0d1613';
+  document.querySelector('meta[name=theme-color]').content = light ? '#f6f6fa' : '#0a0a11';
 }
 const remember = (s) => store.set('council.ui', JSON.stringify({ language: s.language, theme: s.theme }));
 function applySettings(s) {
@@ -129,14 +129,15 @@ function shell() {
   page = h('main.page', { id: 'page' }); bar = h('div.bar');
   offlineNote = h('p.offline', { role: 'status', hidden: true });
   side = h('nav.side', { id: 'side', 'aria-label': t('chat.side') },
-    h('div.side-head', h('a.brand', { href: '#/', 'aria-label': 'AI Council' }, h('img', { src: '/icons/icon.svg', alt: '', width: 32, height: 32 }), h('b', 'AI Council')), iconButton('panel', t('side.close'), () => setSide(false, { focus: true }), { class: 'closer' })),
+    h('div.side-head', h('a.brand', { href: '#/', 'aria-label': 'AI Council' }, h('span.brand-mark', h('img', { src: '/icons/icon.svg', alt: '', width: 25, height: 25 })), h('b', 'AI Council')), iconButton('panel', t('side.close'), () => setSide(false, { focus: true }), { class: 'closer' })),
     h('a.nav.new', { href: '#/', 'data-nav': 'home' }, icon('compose'), t('chat.new')),
+    h('p.group.side-label', t('nav.workspace')),
     nav('ais', '#/ais', 'bot', t('nav.ais')),
     nav('browser', '#/browser', 'globe', t('nav.browser')),
     nav('decisions', '#/decisions', 'decisions', t('nav.decisions')),
     h('div.find', icon('search'), search),
     list,
-    h('div.side-foot', conn, h('div.row', nav('settings', '#/settings', 'settings', t('nav.settings')), theme, language)));
+    h('div.side-foot', h('p.group.side-label', t('nav.setup')), conn, h('div.row', nav('settings', '#/settings', 'settings', t('nav.settings')), theme, language)));
   shellEl = h('div.shell',
     side, h('div.veil', { onclick: () => setSide(false) }),
     h('div.main',

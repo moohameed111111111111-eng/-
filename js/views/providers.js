@@ -1,6 +1,6 @@
 import { act, confirmBox, errText, ext, field, fmt, h, icon, iconButton, meter, note, promptBox, toast } from '../ui.js';
 import { del, get, post, put } from '../api.js';
-import { dbxDownload, dbxList, dbxPost, dbxSearch, dbxStatus, entryMeta, joinDbx } from '../dropbox-ui.js';
+import { integrationsSection } from '../integrations.js';
 import { t } from '../i18n.js';
 import { head } from './common.js';
 
@@ -11,9 +11,18 @@ const tick = (key, vars) => h('li', icon('check'), h('span', t(key, vars)));
 const warn = (key, vars) => h('li', icon('alert'), h('span', t(key, vars)));
 
 export default async function providers({ boot, refreshBoot, reload, go }) {
-  const dbxMark = new URLSearchParams(location.search).get('dbx');
+  const oauthParams = new URLSearchParams(location.search);
+  const dbxMark = oauthParams.get('dbx');
+  const gogMark = oauthParams.get('gog'); // "<app>:connected|error" from the Google callback
   if (dbxMark) {
     toast(t(dbxMark === 'connected' ? 'dbx.connectedOk' : 'dbx.connError'), dbxMark !== 'connected');
+  }
+  if (gogMark) {
+    const [appId, result] = gogMark.split(':');
+    const appName = { drive: 'Google Drive', youtube: 'YouTube' }[appId] || 'Google';
+    toast(result === 'connected' ? t('int.connectedOk', { app: appName }) : t('int.connError'), result !== 'connected');
+  }
+  if (dbxMark || gogMark) {
     history.replaceState(null, '', `${location.pathname}${location.hash}`);
   }
   const list = await get('/providers');
@@ -22,8 +31,9 @@ export default async function providers({ boot, refreshBoot, reload, go }) {
     title: t('nav.api'),
     el: [
       head(t('nav.api'), t('ap.sub')),
+      integrationsSection(),
       boot.shared && codePanel(boot.shared.on, { refreshBoot, reload, go }),
-      dropboxCard(),
+      h('h2.int-api-title', t('int.apiSection')),
       cards,
       note('', 'shield', t('task.privacy')),
       h('section.panel.policy', h('h2', icon('shield'), t('fo.title')),
@@ -41,155 +51,6 @@ export function codePanel(on, { refreshBoot, reload, go }) {
     h('p', t(on ? 'sh.on.d' : 'sh.off.d')),
     on ? h('div.row', h('a.btn', { href: '#/ais' }, icon('bot'), t('nav.ais')), h('button.btn.quiet', { type: 'button', onclick: act(async () => { if (!await confirmBox({ title: t('sh.leave.q'), body: t('sh.leave.b'), action: t('sh.leave') })) return; await del('/shared'); await refreshBoot(); reload(); }) }, t('sh.leave')))
       : h('form', { onsubmit: (e) => { e.preventDefault(); const v = code.value.replace(/[^A-Za-z0-9]/g, ''); if (v) go(`#/join/${v}`); else code.focus(); } }, h('div.keyrow.two', code, h('button.btn.primary', { type: 'submit' }, t('sh.join')))));
-}
-
-// Dropbox linked app: OAuth on the server, each user links their own
-// account. The card only ever shows status and files — tokens never
-// reach this page. Writes/moves ask first, showing the exact paths.
-export function dropboxCard() {
-  const root = h('section.panel');
-  let st = null; // {configured, connected, account}
-  let path = '';
-  let searchText = '';
-  const stateEl = h('span.state', '…');
-  const accountEl = h('div');
-  const actionsEl = h('div.row');
-  const body = h('div.dbx-list');
-  const pathEl = h('p.small.muted.ltr', '/');
-  const searchInput = h('input', { type: 'search', placeholder: t('dbx.searchPh'), 'aria-label': t('dbx.search') });
-  const folderOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
-
-  const fileInput = h('input', { type: 'file', hidden: true, onchange: act(async () => {
-    const f = fileInput.files?.[0];
-    fileInput.value = '';
-    if (!f) return;
-    if (f.size > 3 * 1024 * 1024) { toast(t('dbx.toobig'), true); return; }
-    const target = joinDbx(path, f.name);
-    if (!await confirmBox({ title: t('dbx.upload'), body: t('dbx.uploadTo', { path: target }), action: t('dbx.upload') })) return;
-    const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
-    await dbxPost('/upload', { path, name: f.name, content: String(dataUrl).split(',')[1] || '' });
-    toast(t('dbx.saved'));
-    await paint();
-  }) });
-
-  async function downloadEntry(en) {
-    const dl = await dbxDownload(en.path);
-    const bytes = Uint8Array.from(atob(dl.content), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes]));
-    const a = h('a', { href: url, download: dl.name || en.name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-  }
-  async function moveEntry(en, renameMode) {
-    const entered = await promptBox({
-      title: renameMode ? t('dbx.rename') : t('dbx.move'),
-      label: t('dbx.destPath'),
-      value: renameMode ? en.name : en.path,
-      action: renameMode ? t('dbx.rename') : t('dbx.move'),
-    });
-    if (!entered) return;
-    const to = renameMode ? joinDbx(folderOf(en.path), entered) : entered;
-    if (to === en.path) return;
-    if (!await confirmBox({ title: t('dbx.move'), body: t('dbx.moveConfirm', { from: en.path, to }), action: renameMode ? t('dbx.rename') : t('dbx.move') })) return;
-    await dbxPost('/move', { from: en.path, to });
-    toast(t('dbx.saved'));
-    await paint();
-  }
-  function entryRow(en) {
-    if (en.tag === 'folder') {
-      return h('button.btn.quiet.dbx-row', { type: 'button', onclick: act(async () => { path = en.path; searchText = ''; searchInput.value = ''; await paint(); }) }, icon('download'), h('span', en.name), h('span.small.muted', entryMeta(en)));
-    }
-    return h('div.row.dbx-entry',
-      h('span', `${en.name}${entryMeta(en) ? ` (${entryMeta(en)})` : ''}`),
-      iconButton('download', t('dbx.download'), act(() => downloadEntry(en))),
-      iconButton('edit', t('dbx.rename'), act(() => moveEntry(en, true))),
-      iconButton('forward', t('dbx.move'), act(() => moveEntry(en, false))),
-      iconButton('share', t('dbx.share'), act(async () => {
-        if (!await confirmBox({ title: t('dbx.share'), body: t('dbx.shareConfirm', { path: en.path }), action: t('dbx.share') })) return;
-        const r = await dbxPost('/share', { path: en.path });
-        if (r.link) {
-          let copied = false;
-          try { await navigator.clipboard.writeText(r.link); copied = true; } catch { /* fall through to showing the link */ }
-          if (copied) toast(t('dbx.linkCopied'));
-          else await promptBox({ title: t('dbx.share'), label: t('dbx.destPath'), value: r.link, action: t('act.copy') });
-        }
-      })));
-  }
-  async function paint() {
-    pathEl.textContent = path || '/';
-    let entries = [];
-    let oops = null;
-    try { entries = searchText ? await dbxSearch(searchText) : await dbxList(path); } catch (e) { oops = e; }
-    const rows = (entries || []).map(entryRow);
-    body.replaceChildren(...(oops ? [h('p', errText(oops))] : rows.length ? rows : [h('p.muted', t('dbx.empty'))]));
-  }
-  const searchBtn = h('button.btn', { type: 'button', onclick: act(async () => { searchText = searchInput.value.trim(); await paint(); }) }, icon('search'), ' ', t('dbx.search'));
-  searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchBtn.click(); } });
-  const browserEl = h('details', h('summary', icon('dropbox'), ' ', t('dbx.open')),
-    h('div.row',
-      h('button.btn.quiet', { type: 'button', onclick: act(async () => { searchText = ''; searchInput.value = ''; path = folderOf(path); await paint(); }) }, icon('upload'), ' ', t('dbx.up')),
-      h('button.btn.quiet', { type: 'button', onclick: act(async () => {
-        const name = await promptBox({ title: t('dbx.newFolder'), label: t('dbx.folderName'), value: '', action: t('dbx.newFolder') });
-        if (!name) return;
-        const target = joinDbx(path, name);
-        if (!await confirmBox({ title: t('dbx.newFolder'), body: t('dbx.folderConfirm', { path: target }), action: t('dbx.newFolder') })) return;
-        await dbxPost('/folder', { path: target });
-        toast(t('dbx.saved'));
-        await paint();
-      }) }, icon('plus'), ' ', t('dbx.newFolder')),
-      h('button.btn.quiet', { type: 'button', onclick: () => fileInput.click() }, icon('upload'), ' ', t('dbx.upload')),
-      fileInput,
-      h('span.grow'), searchInput, searchBtn),
-    pathEl, body);
-  browserEl.addEventListener('toggle', () => { if (browserEl.open) paint(); });
-
-  const dbxMissing = (s) => {
-    if (!s || (s.appKeySet !== false && s.appSecretSet !== false && s.tokenKeySet !== false)) return '';
-    const missing = [['DROPBOX_APP_KEY', s.appKeySet], ['DROPBOX_APP_SECRET', s.appSecretSet], ['DROPBOX_TOKEN_KEY', s.tokenKeySet]].filter(([, v]) => v === false).map(([k]) => k);
-    return missing.length ? ` (${missing.join(', ')})` : '';
-  };
-
-  function renderStatus() {
-    const connected = Boolean(st?.connected);
-    stateEl.className = `state${connected ? ' ok' : ''}`;
-    stateEl.textContent = !st ? '…' : connected ? t('dbx.connected') : t('dbx.disconnected');
-    accountEl.replaceChildren(
-      st?.fetchError ? note('bad', 'alert', `${t('dbx.statusError')} (${st.fetchError}) · v37`)
-        : st && !st.configured ? note('warn', 'lock', t('dbx.notconfigured') + dbxMissing(st) + ' · v37')
-        : connected ? h('p.small', t('dbx.account', { who: [st.account?.name, st.account?.email].filter(Boolean).join(' · ') || 'Dropbox' }))
-        : h('p.small.muted', t('dbx.desc')));
-    actionsEl.replaceChildren(
-      connected
-        ? h('button.btn.quiet', { type: 'button', onclick: act(async () => {
-            if (!await confirmBox({ title: t('dbx.disconnectQ'), body: t('dbx.disconnectB'), action: t('dbx.disconnect'), danger: true })) return;
-            await dbxPost('/disconnect');
-            st = { configured: true, connected: false, account: null };
-            renderStatus();
-          }) }, t('dbx.disconnect'))
-        : st?.configured
-          ? h('a.btn.primary', { href: '/api/dropbox/oauth/start' }, icon('dropbox'), ' ', t('dbx.connect'))
-          : h('span.small.muted', ''));
-    browserEl.hidden = !connected;
-  }
-  root.replaceChildren(
-    h('div.row.between', h('h2', icon('dropbox'), ' ', h('span.ltr', 'Dropbox')), stateEl),
-    accountEl,
-    actionsEl,
-    browserEl);
-  renderStatus();
-  dbxStatus().then((r) => {
-    // A reply without shape (e.g. an empty/blocked response) is a fetch
-    // failure, not "not configured" — show it as such with its code.
-    st = r && typeof r === 'object' && 'configured' in r ? r : { configured: false, connected: false, account: null, fetchError: 'EMPTY_REPLY' };
-    renderStatus();
-  }).catch((e) => {
-    const shown = e?.status ? `${e.code && e.code !== 'INTERNAL' ? `${e.code} HTTP ` : 'HTTP '}${e.status}` : (e?.code || 'NETWORK');
-    st = { configured: false, connected: false, account: null, fetchError: shown };
-    renderStatus();
-  });
-  return root;
 }
 
 export function testState(p) {

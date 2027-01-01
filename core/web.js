@@ -251,7 +251,7 @@ export function proxyErrorHtml(url, reason = 'fetch') {
   };
   const [ar, en] = REASONS[reason] || REASONS.fetch;
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Council Browser</title>`
-    + `<style>body{margin:0;font:400 16px/1.8 Tahoma,system-ui,sans-serif;color:#e8eee9;background:#14201c;padding:24px}main{max-width:640px;margin:8vh auto}h1{font-size:20px}p{margin:8px 0}a{color:#74cdaa}.en{direction:ltr;text-align:left;opacity:.75;font-size:14px}</style></head><body><main>`
+    + `<style>body{margin:0;font:400 16px/1.8 Tahoma,system-ui,sans-serif;color:#f4f4f8;background:#0a0a11;padding:24px}main{max-width:640px;margin:8vh auto}h1{font-size:20px}p{margin:8px 0}a{color:#b79cff}.en{direction:ltr;text-align:left;opacity:.75;font-size:14px}</style></head><body><main>`
     + `<h1>تعذّر عرض ${escHtml(host)}</h1><p>${ar}</p>`
     + `<p>جرّب وضع «نص الصفحة» في المتصفح لقراءة محتواه، أو <a href="${escHtml(url)}" target="_blank" rel="noopener">افتحه في متصفحك الخارجي</a>.</p>`
     + `<p class="en">${en} Try the browser's Page text mode, or <a href="${escHtml(url)}" target="_blank" rel="noopener">open it in your own browser</a>.</p>`

@@ -10,6 +10,7 @@ import { createApp } from '../core/app.js';
 import { PROVIDERS } from '../core/policy.js';
 import { GET as aiGet, POST as aiPost } from './ai.mjs';
 import { createDropboxService } from '../core/dropbox-oauth.mjs'; // server-only OAuth; never reaches the browser graph
+import { createGoogleService } from '../core/google-oauth.mjs'; // server-only Google OAuth (Drive/YouTube)
 
 export const config = { maxDuration: 60 };
 
@@ -145,6 +146,20 @@ function getDropbox() {
   return dropboxService;
 }
 
+// Google OAuth (Drive/YouTube), same shape as Dropbox above: server-only,
+// each user's connection is an encrypted HttpOnly cookie per app.
+let googleService = null;
+function getGoogle() {
+  if (!googleService) {
+    googleService = createGoogleService({
+      clientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || '',
+      tokenKey: process.env.GOOGLE_TOKEN_KEY?.trim() || '',
+    });
+  }
+  return googleService;
+}
+
 export default async function handler(req, res) {
   try {
     const url = new URL(req.url || '/', 'http://localhost');
@@ -155,12 +170,28 @@ export default async function handler(req, res) {
     let pathname = url.pathname;
     const segKey = url.searchParams.has('__seg') ? '__seg' : url.searchParams.has('path') ? 'path' : url.searchParams.has('__path') ? '__path' : null;
     const seg = segKey ? url.searchParams.get(segKey) : null;
-    const segUsed = Boolean(seg && (pathname === '/' || pathname === '/api' || pathname === '/api/' || pathname === '/api/dbx'));
+    const segUsed = Boolean(seg && (pathname === '/' || pathname === '/api' || pathname === '/api/' || pathname === '/api/dbx' || pathname === '/api/gog'));
     if (segUsed) pathname = seg.startsWith('/') ? (seg.startsWith('/api/') ? seg : `/api${seg}`) : `/api/${seg}`;
     else if (!pathname.startsWith('/api/')) pathname = `/api${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
     const query = Object.fromEntries(url.searchParams);
     if (segUsed) delete query[segKey];
     if (pathname === '/api/ai') return await handleAi(req, res, url);
+    if (pathname.startsWith('/api/google/')) {
+      const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
+      const host = req.headers?.host || url.host;
+      const r = await getGoogle().handle({
+        method: (req.method || 'GET').toUpperCase(),
+        path: pathname,
+        query,
+        headers: req.headers || {},
+        body: parseBody(req),
+        origin: `${proto}://${host}`,
+      });
+      for (const [k, v] of Object.entries(r.headers || {})) res.setHeader(k, v);
+      if (!r.json && r.status >= 400) return res.status(r.status).json({ error: { code: 'NOT_FOUND', message: 'No such Google route' } });
+      if (!r.json) return res.status(r.status).send('');
+      return res.status(r.status).json(r.json);
+    }
     if (pathname.startsWith('/api/dropbox/')) {
       const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
       const host = req.headers?.host || url.host;
