@@ -5,8 +5,9 @@
 // State lasts for the life of this warm instance; the browser host keeps durable
 // state on the device. /api/ai is handled by api/ai.mjs (delegated to below as well,
 // in case routing ever sends it here).
-import { DatabaseSync } from 'node:sqlite';
-import { createApp } from '../core/app.js';
+// node:sqlite and core/app.js are loaded lazily in getApp() below: if the
+// runtime ever drops that builtin, the whole function must not die at
+// load — the Dropbox/Google/health routes do not need the core database.
 import { PROVIDERS } from '../core/policy.js';
 import { GET as aiGet, POST as aiPost } from './ai.mjs';
 import { createDropboxService } from '../core/dropbox-oauth.mjs'; // server-only OAuth; never reaches the browser graph
@@ -17,7 +18,7 @@ export const config = { maxDuration: 60 };
 const envKey = (id) => process.env[`AI_KEY_${id.toUpperCase()}`]?.trim();
 const providerByHost = Object.fromEntries(Object.entries(PROVIDERS).map(([id, p]) => [p.host, id]));
 
-function makeDb() {
+function makeDb(DatabaseSync) {
   const raw = new DatabaseSync(':memory:');
   let depth = 0;
   const all = (sql, params = []) => (params.length ? raw.prepare(sql).all(...params) : raw.prepare(sql).all()).map((r) => ({ ...r }));
@@ -95,9 +96,13 @@ let appPromise = null;
 function getApp() {
   if (!appPromise) {
     appPromise = (async () => {
+      const [{ DatabaseSync }, { createApp }] = await Promise.all([
+        import('node:sqlite'),
+        import('../core/app.js'),
+      ]);
       const vaultKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       return createApp({
-        db: makeDb(),
+        db: makeDb(DatabaseSync),
         http,
         vault: makeVault(vaultKey),
         platform: 'web',
