@@ -39,8 +39,12 @@ export function fileCard(name, body) {
       link.addEventListener('click', () => setTimeout(() => URL.revokeObjectURL(url), 4000), { once: true });
     } catch { size.textContent = ''; }
   })();
+  const saveWs = h('button.btn.quiet', { type: 'button', onclick: async () => {
+    try { await createFile({ name, source: body, origin: 'chat' }); toast(t('file.savedWs')); }
+    catch { toast(t('file.saveWsFail'), true); }
+  } }, icon('folder'), t('file.saveWs'));
   return h('figure.file', h('figcaption', h('strong', name), ' ', size),
-    h('div.filebar', link), preview);
+    h('div.filebar', link, saveWs), preview);
 }
 
 // h('div.panel', { onclick }, 'text', node, [nodes]) — text is always inserted as text, never as HTML.

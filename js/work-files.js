@@ -2,6 +2,7 @@ import { avatar, confirmBox, errText, h, icon, nameOf, promptBox, rich, toast } 
 import { dbxPost } from './dropbox-ui.js';
 import { fileNameOf, isPage, mimeOf } from './files.js';
 import { buildFile } from './make-file.js';
+import { createFile } from './files-store.js';
 import { t } from './i18n.js';
 
 // Work files, presented properly. A reply's file blocks become real cards
@@ -226,6 +227,10 @@ export function workFileCard(name, body, { by = null, compact = false } = {}) {
     } catch (e) { toast(errText(e), true); }
   } }, icon('dropbox'), ' ', t('wkf.saveDropbox'));
   const dl = h('a.btn.quiet.small', { download: name }, icon('download'), t('file.download'));
+  const wsBtn = h('button.btn.quiet.small', { type: 'button', title: t('file.saveWs'), onclick: async () => {
+    try { await createFile({ name, source: body, origin: 'work' }); toast(t('file.savedWs')); }
+    catch { toast(t('file.saveWsFail'), true); }
+  } }, icon('folder'), ' ', t('file.saveWs'));
   const openBtn = h('button.btn.quiet.small', { type: 'button', disabled: true, onclick: () => { if (blobUrl) window.open(blobUrl, '_blank', 'noopener'); } }, icon('external'), t('wkf.open'));
   const copyBtn = h('button.btn.quiet.small', {
     type: 'button', disabled: true,
@@ -274,7 +279,7 @@ export function workFileCard(name, body, { by = null, compact = false } = {}) {
 
   return h('figure.wkf-card' + (compact ? '.compact' : ''),
     h('div.wkf-head', tile, meta, statusEl),
-    h('div.wkf-actions', dl, openBtn, copyBtn, saveBtn),
+    h('div.wkf-actions', dl, openBtn, copyBtn, saveBtn, wsBtn),
     preview);
 }
 
