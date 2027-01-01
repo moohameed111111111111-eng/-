@@ -1,6 +1,5 @@
 import { act, confirmBox, errText, ext, field, fmt, h, icon, iconButton, meter, note, promptBox, toast } from '../ui.js';
 import { del, get, post, put } from '../api.js';
-import { integrationsSection } from '../integrations.js';
 import { t } from '../i18n.js';
 import { head } from './common.js';
 
@@ -31,7 +30,6 @@ export default async function providers({ boot, refreshBoot, reload, go }) {
     title: t('nav.api'),
     el: [
       head(t('nav.api'), t('ap.sub')),
-      integrationsSection(),
       boot.shared && codePanel(boot.shared.on, { refreshBoot, reload, go }),
       h('h2.int-api-title', t('int.apiSection')),
       cards,

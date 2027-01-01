@@ -7,6 +7,7 @@ import debate from './views/debate.js';
 import { decision, decisions } from './views/decisions.js';
 import members from './views/members.js';
 import providers from './views/providers.js';
+import integrationsPage from './views/integrations.js';
 import monitor from './views/monitor.js';
 import browser from './views/browser.js';
 import { nf, settings } from './views/settings.js';
@@ -15,10 +16,10 @@ const ROUTES = [
   [/^\/?$/, home, 'home'], [/^\/c\/([\w-]+)$/, chat, 'chat'],
   [/^\/decisions$/, decisions, 'decisions'], [/^\/decisions\/([\w-]+)$/, decision, 'decisions'], [/^\/debate$/, debate, 'decisions'],
   [/^\/ais$/, ais, 'ais'], [/^\/browser$/, browser, 'browser'], [/^\/join\/([\w-]+)$/, join, 'ais'],
-  [/^\/members$/, members, 'members'], [/^\/api$/, providers, 'api'], [/^\/monitor$/, monitor, 'monitor'], [/^\/settings$/, settings, 'settings'],
+  [/^\/members$/, members, 'members'], [/^\/api$/, providers, 'api'], [/^\/integrations$/, integrationsPage, 'integrations'], [/^\/monitor$/, monitor, 'monitor'], [/^\/settings$/, settings, 'settings'],
   [/^\/meetings\/([\w-]+)$/, oldSession], [/^\/chair\/([\w-]+)$/, oldTask], [/^\/new(?:\/([\w-]+))?$/, oldTask], [/^\/(?:meetings|history|more)$/, oldTask],
 ];
-const SETUP = ['settings', 'members', 'api', 'monitor'];
+const SETUP = ['settings', 'members', 'api', 'integrations', 'monitor'];
 const phone = matchMedia('(max-width: 960px)');
 
 const root = document.getElementById('app');
@@ -137,7 +138,7 @@ function shell() {
     nav('decisions', '#/decisions', 'decisions', t('nav.decisions')),
     h('div.find', icon('search'), search),
     list,
-    h('div.side-foot', h('p.group.side-label', t('nav.setup')), conn, h('div.row', nav('settings', '#/settings', 'settings', t('nav.settings')), theme, language)));
+    h('div.side-foot', h('p.group.side-label', t('nav.setup')), nav('integrations', '#/integrations', 'apps', t('nav.integrations')), conn, h('div.row', nav('settings', '#/settings', 'settings', t('nav.settings')), theme, language)));
   shellEl = h('div.shell',
     side, h('div.veil', { onclick: () => setSide(false) }),
     h('div.main',
@@ -179,7 +180,7 @@ async function render() {
   bar.replaceChildren(...(view.bar || []).filter(Boolean));
   page.replaceChildren(...[SETUP.includes(nav) && h('nav.subnav', { 'aria-label': t('nav.settings') }, SETUP.map((k) => h('a', { href: `#/${k}`, 'aria-current': k === nav ? 'page' : null }, t(k === 'settings' ? 'nav.general' : `nav.${k}`)))), ...view.el.flat()].filter(Boolean));
   document.title = view.title === 'AI Council' ? view.title : `${view.title} · AI Council`;
-  for (const n of side.querySelectorAll('[data-nav]')) if (n.dataset.nav === (SETUP.includes(nav) ? 'settings' : nav)) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
+  for (const n of side.querySelectorAll('[data-nav]')) if (n.dataset.nav === (SETUP.includes(nav) && nav !== 'integrations' ? 'settings' : nav)) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
   paintList();
   if (view.leave) cleanups.push(view.leave);
   if (moved) {

@@ -220,7 +220,7 @@ export function createDropboxService({ appKey = '', appSecret = '', tokenKey = '
     try {
       if (path === '/oauth/start' && method === 'GET') {
         if (!configured) fail(503, 'DROPBOX_NOT_CONFIGURED', 'Dropbox is not configured on the server');
-        const next = typeof query.next === 'string' && query.next.startsWith('#/') ? query.next.slice(0, 80) : '#/api';
+        const next = typeof query.next === 'string' && query.next.startsWith('#/') ? query.next.slice(0, 80) : '#/integrations';
         const state = await signState({ n: b64url(crypto.getRandomValues(new Uint8Array(16))), exp: now() + 10 * 60000, next });
         const url = new URL('https://www.dropbox.com/oauth2/authorize');
         url.searchParams.set('client_id', appKey);
@@ -233,7 +233,7 @@ export function createDropboxService({ appKey = '', appSecret = '', tokenKey = '
       }
       if (path === '/oauth/callback' && method === 'GET') {
         if (!configured) fail(503, 'DROPBOX_NOT_CONFIGURED', 'Dropbox is not configured on the server');
-        const back = (mark) => ({ status: 302, json: null, headers: { location: `${origin}/?dbx=${mark}#/api` } });
+        const back = (mark) => ({ status: 302, json: null, headers: { location: `${origin}/?dbx=${mark}#/integrations` } });
         if (query.error || !query.code) return back('error');
         const payload = await verifyState(query.state);
         if (!payload) fail(400, 'DROPBOX_STATE_INVALID', 'Invalid or expired OAuth state');
@@ -253,7 +253,7 @@ export function createDropboxService({ appKey = '', appSecret = '', tokenKey = '
         conn.email = account.email || '';
         const ct = await encryptConn(conn);
         conn._rotated = false;
-        return { status: 302, json: null, headers: { location: `${origin}/?dbx=connected${payload.next || '#/api'}`, 'set-cookie': setCookie(ct, secure) } };
+        return { status: 302, json: null, headers: { location: `${origin}/?dbx=connected${payload.next || '#/integrations'}`, 'set-cookie': setCookie(ct, secure) } };
       }
 
       // Everything below is called by the app itself (a custom header a
