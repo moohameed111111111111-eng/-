@@ -1,5 +1,5 @@
-// The Integrations section of the API page: connected apps, available
-// apps, and connection management, driven by one catalog
+// The Linked apps page (#/integrations, its own sidebar tab): connected
+// apps, available apps, and connection management, driven by one catalog
 // (js/integrations-catalog.js). Dropbox keeps its real OAuth link and
 // file browser here (same operations as before); Google Drive/YouTube
 // link through the server Google OAuth service. This section only

@@ -60,5 +60,6 @@ export const ICONS = {
   "user": "<circle cx=\"12\" cy=\"8\" r=\"4\" /><path d=\"M4 21v-1a7 7 0 0 1 14 0v1\" />",
   "captions": "<rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"2\" /><path d=\"M6 12h4M14 12h4M6 16h7\" />",
   "forward": "<path d=\"m5 12 7 7\" /><path d=\"m12 5 7 7-7 7\" /><path d=\"M5 12h14\" />",
-  "dropbox": "<path d=\"M12 2.5 21 7l-9 4.5L3 7z\" /><path d=\"m3 7 9 4.5V21L3 16.5z\" /><path d=\"m21 7-9 4.5V21l9-4.5z\" />"
+  "dropbox": "<path d=\"M12 2.5 21 7l-9 4.5L3 7z\" /><path d=\"m3 7 9 4.5V21L3 16.5z\" /><path d=\"m21 7-9 4.5V21l9-4.5z\" />",
+  "apps": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /><rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" /><rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" /><rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" />"
 };

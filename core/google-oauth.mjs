@@ -214,7 +214,7 @@ export function createGoogleService({ clientId = '', clientSecret = '', tokenKey
       if (path === '/oauth/start' && method === 'GET') {
         if (!configured) fail(503, 'GOOGLE_NOT_CONFIGURED', 'Google is not configured on the server');
         const app = GOOGLE_APPS.includes(query.app) ? query.app : 'drive';
-        const next = typeof query.next === 'string' && query.next.startsWith('#/') ? query.next.slice(0, 80) : '#/api';
+        const next = typeof query.next === 'string' && query.next.startsWith('#/') ? query.next.slice(0, 80) : '#/integrations';
         const state = await signState({ n: b64url(crypto.getRandomValues(new Uint8Array(16))), exp: now() + 10 * 60000, app, next });
         const url = new URL(AUTH);
         url.searchParams.set('client_id', clientId);
@@ -230,7 +230,7 @@ export function createGoogleService({ clientId = '', clientSecret = '', tokenKey
       if (path === '/oauth/callback' && method === 'GET') {
         if (!configured) fail(503, 'GOOGLE_NOT_CONFIGURED', 'Google is not configured on the server');
         const preApp = GOOGLE_APPS.includes(query.app) ? query.app : 'drive';
-        const back = (app, mark) => ({ status: 302, json: null, headers: { location: `${origin}/?gog=${app}:${mark}#/api` } });
+        const back = (app, mark) => ({ status: 302, json: null, headers: { location: `${origin}/?gog=${app}:${mark}#/integrations` } });
         if (query.error || !query.code) return back(preApp, 'error');
         const payload = await verifyState(query.state);
         if (!payload) fail(400, 'GOOGLE_STATE_INVALID', 'Invalid or expired OAuth state');
@@ -250,7 +250,7 @@ export function createGoogleService({ clientId = '', clientSecret = '', tokenKey
         conn.email = account.email;
         conn._rotated = false; // never persist the transient flag inside the cookie
         const ct = await encryptConn(conn);
-        return { status: 302, json: null, headers: { location: `${origin}/?gog=${app}:connected${payload.next || '#/api'}`, 'set-cookie': setCookie(app, ct, secure) } };
+        return { status: 302, json: null, headers: { location: `${origin}/?gog=${app}:connected${payload.next || '#/integrations'}`, 'set-cookie': setCookie(app, ct, secure) } };
       }
 
       // Everything below is called by the app itself (a custom header a
