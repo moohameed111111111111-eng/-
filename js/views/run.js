@@ -2,7 +2,7 @@ import { act, arrange, avatar, cited, citedNumbers, copyButton, dirOf, errText, 
 import { post } from '../api.js';
 import { t } from '../i18n.js';
 import { by, hasSearch, outcomeText, searchBody, sourceItem, splitSources } from './common.js';
-import { collectCreated, filesPanel, outputsSection, workContent } from '../work-files.js';
+import { collectCreated, dropboxResultsPanel, filesPanel, outputsSection, workContent } from '../work-files.js';
 import { decisionMarkdown } from './decisions.js';
 
 // One debate or one divided task inside a conversation: the steps the council took, then its answer.
@@ -29,11 +29,12 @@ export function runView(first, { onchange }) {
   const progressLabel = h('div.work-progress-label');
   const progressWrap = h('div', { style: 'margin: 8px 0' }, progressLabel, progressBar);
   const filesBox = h('div'); // files in play while the agents work (uploads + what they created)
+  const dbxBox = h('div'); // planned Dropbox actions and their outcomes, live
   const createdCache = new Map();
   const log = fold('steps-log', line, steps);
   const el = h('section.run', { 'aria-label': t(work ? 'rn.work' : 'rn.debate') },
     h('span.who.table', h('img', { src: '/icons/icon.svg', alt: '', width: 38, height: 38 })), h('div.by', h('b', t('rn.council')), status),
-    h('div.run-body', work ? progressWrap : null, work ? filesBox : null, log.el, notice, answer));
+    h('div.run-body', work ? progressWrap : null, work ? filesBox : null, work ? dbxBox : null, log.el, notice, answer));
 
   // A section that follows the work until the reader touches it.
   function fold(cls, head, body) {
@@ -202,6 +203,8 @@ export function runView(first, { onchange }) {
       ];
       const panel = filesPanel(entries);
       filesBox.replaceChildren(...(panel ? [panel] : []));
+      const dbxPanel = dropboxResultsPanel(m.plan?.dropboxResults);
+      dbxBox.replaceChildren(...(dbxPanel ? [dbxPanel] : []));
     }
     log.set(running || HALTED.includes(m.status), still);
     status.hidden = running || m.status === 'completed'; status.textContent = t(`st.${m.status}`); status.className = `state small ${m.status === 'failed' ? 'bad' : 'warn'}`;

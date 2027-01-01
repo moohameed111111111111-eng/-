@@ -2,6 +2,7 @@ import { PROVIDERS, SEARCH_ID } from './policy.js';
 import { NORMALISE, extractJson } from './parse.js';
 import { REASK, buildPrompt, queryPrompt } from './prompts.js';
 import { CONTINUE, workPrompt } from './work-prompts.js';
+import { executeDropboxAction, uploadFiles, producedFiles, dropboxContextOf, isDropboxAction, isUploadAction } from './dropbox-actions.mjs';
 import { debatedTask } from './talk.js';
 import { browseFor } from './browse.js';
 import { AppError, clean, parseJson, sleep, uid } from './util.js';
@@ -525,7 +526,61 @@ export class Engine {
   }
 
   // ---- divided work --------------------------------------------------------------------------
+  // ---- Dropbox actions from the chair's plan -----------------------------------------------
+  // Reads run before the parts (their texts feed the members' prompts),
+  // part uploads after the revision (the final texts), result uploads
+  // last. Every outcome is persisted on the meeting plan, so a resumed
+  // meeting never repeats a finished write and the run view can show the
+  // log. Dropbox trouble never stops the work itself.
+  #dbxPlan(id) { return parseJson(this.db.get('SELECT plan FROM meetings WHERE id = ?', [id])?.plan, {}); }
+
+  #saveDbx(id, results) {
+    const plan = { ...this.#dbxPlan(id), dropboxResults: results };
+    this.db.run('UPDATE meetings SET plan = ? WHERE id = ?', [JSON.stringify(plan), id]);
+    this.touch(id);
+  }
+
+  async #dropboxPhase(id, signal, phase) {
+    const plan = this.#dbxPlan(id);
+    const actions = (plan.actions || []).filter((a) => isDropboxAction(a?.type));
+    if (!actions.length) return;
+    const http = this.gateway.http;
+    let results = Array.isArray(plan.dropboxResults) ? plan.dropboxResults : [];
+    const done = new Set(results.map((r) => r.i));
+    const record = (rec) => {
+      results = [...results.filter((r) => r.i !== rec.i), rec].sort((a, b) => a.i - b.i);
+      this.#saveDbx(id, results);
+    };
+    try {
+      for (let i = 0; i < actions.length; i++) {
+        const a = actions[i];
+        const upload = isUploadAction(a.type);
+        if (phase === 'start' && upload) continue;
+        if (phase === 'parts' && a.type !== 'dropbox_upload') continue;
+        if (phase === 'result' && a.type !== 'dropbox_upload_result') continue;
+        if (done.has(i)) continue;
+        if (signal?.aborted) throw new Halt('cancelled', 'STOPPED_BY_USER');
+        if (a.type === 'dropbox_upload' || a.type === 'dropbox_upload_result') {
+          const source = a.type === 'dropbox_upload'
+            ? this.#loadWork(id).parts.find((p) => p.number === a.forPart)?.text || ''
+            : this.db.get(`SELECT content FROM work_replies WHERE meeting_id = ? AND kind = 'result' AND status = 'ok' ORDER BY created_at, rowid DESC LIMIT 1`, [id])?.content || '';
+          const files = producedFiles(source);
+          const up = files.length ? await uploadFiles(http, { folder: a.folder || '/', files, signal, now: () => this.now() }) : [];
+          record({ i, type: a.type, forPart: a.forPart ?? null, folder: a.folder || '/', status: files.length ? 'ok' : 'error', code: files.length ? null : 'DROPBOX_WORK_NO_FILES', message: files.length ? null : 'No files in that part to upload', files: up, at: this.now() });
+        } else {
+          record({ i, ...(await executeDropboxAction(http, a, { signal, now: () => this.now() })) });
+        }
+      }
+    } catch (err) {
+      if (signal?.aborted || err instanceof Halt) throw err instanceof Halt ? err : new Halt('cancelled', 'STOPPED_BY_USER');
+      this.onError(err); // the work goes on without Dropbox
+    }
+  }
+
   async #runWork(id, signal) {
+    // 0. Planned Dropbox reads/writes that do not depend on generated text.
+    await this.#dropboxPhase(id, signal, 'start');
+
     // 1. Every member carries out their part. A part waits only for the earlier parts it needs.
     await this.#stage(id, 'parts', async (round) => {
       for (;;) {
@@ -556,12 +611,18 @@ export class Engine {
       }));
     });
 
+    // 3b. Upload the finished parts' files where the plan asked (final texts, after revision).
+    await this.#dropboxPhase(id, signal, 'parts');
+
     // 4. The chair combines the parts into the one result the user receives.
     await this.#stage(id, 'result', async (round) => {
       const chair = this.#loadWork(id).members.find((m) => m.is_chair)?.member_id;
       for (const m of this.#handover(id, chair)) if (await this.#askWork(id, round, 'result', m, {}, signal)) return;
       throw this.#stuck(id);
     });
+
+    // 5. Upload the result's files where the plan asked.
+    await this.#dropboxPhase(id, signal, 'result');
 
     this.db.tx(() => {
       this.db.run(`UPDATE meetings SET status = 'completed', stop_code = NULL, finished_at = ? WHERE id = ?`, [this.now(), id]);
@@ -577,7 +638,8 @@ export class Engine {
       .map((p) => ({ ...p, needs: parseJson(p.needs, []), text: replies.filter((r) => r.part_id === p.id).at(-1)?.content || '' })); // a revision replaces the first text
     const notes = replies.filter((r) => r.kind === 'notes').flatMap((r) => r.data.notes);
     const said = this.db.all(`SELECT content FROM brief_messages WHERE task_id = ? AND author = 'user' ORDER BY created_at, rowid`, [c.task.id]).map((m) => m.content).join('\n\n');
-    return { ...c, plan: parseJson(c.meeting.plan), replies, parts, notes, said: said || [c.task.title, c.task.description].join('\n') };
+    const plan = parseJson(c.meeting.plan);
+    return { ...c, plan, replies, parts, notes, dropbox: dropboxContextOf(plan?.dropboxResults || []), said: said || [c.task.title, c.task.description].join('\n') };
   }
 
   // The member the work belongs to, then the chair, then the others: whoever can still answer.

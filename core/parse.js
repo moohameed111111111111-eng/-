@@ -42,6 +42,13 @@ const oneOf = (v, allowed, fallback) => {
   return allowed.includes(k) ? k : fallback;
 };
 const pct = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : null; };
+// Absolute Dropbox paths from a plan: no traversal, no overlong segments.
+const dbxPath = (v, folder = false) => {
+  const parts = str(v, 600).replace(/\\/g, '/').split('/').map((x) => x.trim()).filter((x) => x && x !== '.');
+  if (parts.some((x) => x === '..' || x.length > 255)) return null;
+  if (!parts.length) return folder ? '/' : null;
+  return `/${parts.join('/')}`;
+};
 
 // Each normaliser returns null when the reply lacks the substance of its stage.
 export const NORMALISE = {
@@ -129,15 +136,27 @@ export const NORMALISE = {
       const needs = [...new Set((Array.isArray(x.needs) ? x.needs : [x.needs]).map((n) => Number(String(n ?? '').replace(/\D/g, ''))))].filter((n) => n >= 1 && n <= parts.length);
       parts.push({ to, title: heading(x.title, 160) || instructions.slice(0, 80), instructions, output: str(x.output, 600), needs });
     }
-    // Parse actions (generate_image, search_web, analyze_image)
+    // Parse actions (generate_image, search_web, analyze_image) and the
+    // Dropbox actions the engine runs at work start (see dropbox-actions.mjs).
+    const DBX = ['dropbox_list', 'dropbox_search', 'dropbox_read', 'dropbox_folder', 'dropbox_move', 'dropbox_share', 'dropbox_upload', 'dropbox_upload_result'];
     const actions = [];
     for (const a of Array.isArray(p?.actions) ? p.actions.slice(0, 10) : []) {
-      const type = oneOf(a?.type, ['generate_image', 'search_web', 'analyze_image'], null);
-      const prompt = str(a?.prompt, 2000);
-      const forPart = Number(String(a?.forPart ?? '').replace(/\D/g, ''));
-      if (type && prompt) {
-        actions.push({ type, prompt, forPart: forPart >= 1 && forPart <= parts.length ? forPart : null });
+      const type = oneOf(a?.type, ['generate_image', 'search_web', 'analyze_image', ...DBX], null);
+      if (!type) continue;
+      const forPartRaw = Number(String(a?.forPart ?? '').replace(/\D/g, ''));
+      const forPart = forPartRaw >= 1 && forPartRaw <= parts.length ? forPartRaw : null;
+      if (DBX.includes(type)) {
+        const folder = dbxPath(a?.folder ?? a?.path, true) || '/';
+        if (type === 'dropbox_search') { const prompt = str(a?.prompt, 200); if (prompt) actions.push({ type, prompt, forPart }); }
+        else if (type === 'dropbox_list') actions.push({ type, folder, forPart });
+        else if (type === 'dropbox_upload') { if (forPart) actions.push({ type, folder, forPart }); }
+        else if (type === 'dropbox_upload_result') actions.push({ type, folder, forPart });
+        else if (type === 'dropbox_move') { const from = dbxPath(a?.from); const to = dbxPath(a?.to); if (from && to && from !== to) actions.push({ type, from, to, forPart }); }
+        else { const path = dbxPath(a?.path); if (path) actions.push({ type, path, forPart }); }
+        continue;
       }
+      const prompt = str(a?.prompt, 2000);
+      if (prompt) actions.push({ type, prompt, forPart });
     }
     const plan = parts.length ? { goal: str(p.goal, 800), deliverable: str(p.deliverable, 800), facts: list(p.facts, 12, (x) => str(x, 400)), parts, actions } : null;
     if (p && !plan) return null;

@@ -228,6 +228,9 @@ export class Chair {
   async #executeActions(taskId, actions, signal) {
     const results = [];
     for (const action of actions || []) {
+      // Dropbox actions run in the engine at work start (they need the
+      // finished parts for uploads), never here in the planning chat.
+      if (String(action.type || '').startsWith('dropbox_')) continue;
       try {
         let result;
         if (action.type === 'generate_image') {

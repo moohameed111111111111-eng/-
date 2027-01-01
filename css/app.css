@@ -1153,3 +1153,8 @@ button.wkc-ev:hover { background: var(--raised); border-color: var(--line); }
   .wkc-drawer { animation: none; }
   .wkc-bar i { transition: none; }
 }
+
+/* Work Dropbox plan + live action log */
+.dbx-plan{margin:8px 0}
+.dbx-plan h4{margin:4px 0}
+.dbx-log{margin-top:8px}

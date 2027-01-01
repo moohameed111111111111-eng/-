@@ -2,7 +2,7 @@ import { act, arrange, autoDir, avatar, copyButton, dirOf, errText, fmt, h, host
 import { get, post } from '../api.js';
 import { isImageFile, readAnyFile } from '../read-file.js';
 import { dbxDownload, openDropboxPicker } from '../dropbox-ui.js';
-import { collectCreated, collectOutputs, openLightbox, outputsSection, workContent } from '../work-files.js';
+import { collectCreated, collectOutputs, dropboxPlanPanel, openLightbox, outputsSection, workContent } from '../work-files.js';
 import { wantsWork } from '../intent.js';
 import { agentCards, buildActivity, buildTimeline, chairSummary, meetingProgress } from '../work-center.js';
 import { t } from '../i18n.js';
@@ -444,6 +444,7 @@ export default async function chat({ id, every, refreshSide, query }) {
       h('ol.orders', p.parts.map((x, i) => h('li', { class: `s-${x.to}` }, h('span.who', avatar(seat(x.to))),
         h('div', h('b', `${i + 1}. ${x.title}`), h('p.small', h('span.name', nameOf(seat(x.to))), x.needs.length > 0 && h('span.muted', ` · ${t('ch.after', { n: x.needs.join('، ') })}`)),
           h('details', h('summary', t('ch.detail')), h('div.more', h('p', x.instructions), x.output && h('p.muted', `${t('ch.output')}: ${x.output}`))))))),
+      dropboxPlanPanel(p.actions),
       m.run && m.run.status !== 'failed' ? h('p.row.muted.small', statusTag(m.run.status))
         : !newest ? h('p.muted.small', t('ch.old'))
           : !v.busy && h('div.row', h('button.btn.primary', { type: 'button', onclick: act(async () => { await post(`/tasks/${id}/chair/start`); follow = true; take(await get(`/chats/${id}`)); refreshSide(); toEnd(); }) }, icon('play'), t('ch.start')), h('span.muted.small', t('ch.change'))));

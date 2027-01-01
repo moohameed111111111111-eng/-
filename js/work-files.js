@@ -351,3 +351,51 @@ export function filesPanel(entries) {
       e.by ? h('span.wkf-by', avatar(e.by), h('span', nameOf(e.by))) : null,
       statusChip(e.status)))));
 }
+
+// ---------- Dropbox actions planned for Work ----------
+// The chair's plan may include Dropbox actions (core/dropbox-actions.mjs);
+// the engine runs them during the task and records outcomes on the
+// meeting plan. The plan card lists them with exact paths before the
+// owner presses Start; the run view shows each outcome as it lands.
+
+export function dropboxActionText(a) {
+  const label = t(`wkf.dbxAct.${a.type}`);
+  let detail = '';
+  if (a.type === 'dropbox_list') detail = a.folder || '/';
+  else if (a.type === 'dropbox_search') detail = a.prompt || '';
+  else if (a.type === 'dropbox_move') detail = `${a.from} → ${a.to}`;
+  else if (a.type === 'dropbox_upload') detail = `${a.folder || '/'} · ${t('wkf.dbxPart', { n: a.forPart ?? '?' })}`;
+  else if (a.type === 'dropbox_upload_result') detail = a.folder || '/';
+  else if (a.path) detail = a.path;
+  return [label, detail].filter(Boolean).join(': ');
+}
+
+const dbxErrText = (r) => r.code === 'DROPBOX_NOT_CONNECTED' ? t('wkf.dbxNotConnected')
+  : r.code === 'DROPBOX_WORK_NO_FILES' ? t('wkf.dbxNoFiles')
+    : r.code === 'DROPBOX_WORK_BINARY' ? t('wkf.dbxBinary')
+      : (r.message || r.code || '');
+
+export function dropboxPlanPanel(actions) {
+  const dbx = (actions || []).filter((a) => String(a?.type || '').startsWith('dropbox_'));
+  if (!dbx.length) return null;
+  return h('div.dbx-plan', h('h4', icon('dropbox'), ' ', t('wkf.dbxTitle')),
+    h('ul.dots', dbx.map((a) => h('li', h('span.ltr', dropboxActionText(a))))));
+}
+
+export function dropboxResultsPanel(results) {
+  const rows = (results || []).filter((r) => r?.type);
+  if (!rows.length) return null;
+  const chip = (r) => r.status === 'ok'
+    ? h('span.wkf-status.done', t('wkf.dbxOk'))
+    : h('span.wkf-status.failed', t('wkf.dbxBad'));
+  return h('div.wkf-files.dbx-log', h('h5', icon('dropbox'), ' ', t('wkf.dbxTitle')),
+    h('ul.wkf-frows', rows.map((r) => h('li.wkf-frow',
+      h('span.wkf-tile.mini', 'DBX'),
+      h('div.wkf-meta', h('bdi.wkf-name', dropboxActionText(r)),
+        r.status === 'error' ? h('span.muted.small', dbxErrText(r)) : null,
+        r.type === 'dropbox_share' && r.link ? h('span.muted.small', h('a', { href: r.link, target: '_blank', rel: 'noopener' }, t('wkf.dbxLink'))) : null,
+        Array.isArray(r.files) && r.files.length ? h('ul.dots', r.files.map((f) => h('li',
+          h('span.ltr', f.path || f.name),
+          f.status === 'error' ? h('span.muted.small', ` — ${dbxErrText(f)}`) : null))) : null),
+      chip(r)))));
+}
