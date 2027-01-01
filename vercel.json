@@ -2,6 +2,10 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/dropbox/:path*",
+      "destination": "/api/dbx?__seg=dropbox/:path*"
+    },
+    {
       "source": "/relay/xkiro/v1/models",
       "destination": "https://api.xkiro.com/v1/models"
     },

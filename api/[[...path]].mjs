@@ -153,12 +153,13 @@ export default async function handler(req, res) {
     // shape every route below (core and Dropbox) expects, so the same
     // handler works whichever way the platform routes the request.
     let pathname = url.pathname;
-    const seg = url.searchParams.get('path') || url.searchParams.get('__path');
-    const segUsed = Boolean((pathname === '/' || pathname === '/api' || pathname === '/api/') && seg);
-    if (segUsed) pathname = `/api/${seg.replace(/^\/+/, '')}`;
+    const segKey = url.searchParams.has('__seg') ? '__seg' : url.searchParams.has('path') ? 'path' : url.searchParams.has('__path') ? '__path' : null;
+    const seg = segKey ? url.searchParams.get(segKey) : null;
+    const segUsed = Boolean(seg && (pathname === '/' || pathname === '/api' || pathname === '/api/' || pathname === '/api/dbx'));
+    if (segUsed) pathname = seg.startsWith('/') ? (seg.startsWith('/api/') ? seg : `/api${seg}`) : `/api/${seg}`;
     else if (!pathname.startsWith('/api/')) pathname = `/api${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
     const query = Object.fromEntries(url.searchParams);
-    if (segUsed) { delete query.path; delete query.__path; }
+    if (segUsed) delete query[segKey];
     if (pathname === '/api/ai') return await handleAi(req, res, url);
     if (pathname.startsWith('/api/dropbox/')) {
       const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
