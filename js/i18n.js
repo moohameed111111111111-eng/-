@@ -187,6 +187,7 @@ const D = {
   'dbx.connect': ['ربط Dropbox', 'Link Dropbox'], 'dbx.disconnect': ['فصل الحساب', 'Disconnect account'],
   'dbx.connected': ['متصل', 'Connected'], 'dbx.disconnected': ['غير متصل', 'Not connected'],
   'dbx.notconfigured': ['Dropbox غير مهيأ على الخادم بعد. يحتاج المالك إلى ضبط DROPBOX_APP_KEY وDROPBOX_APP_SECRET وDROPBOX_TOKEN_KEY في إعدادات الخادم وتسجيل Redirect URI في تطبيق Dropbox.', 'Dropbox is not configured on the server yet. The owner must set DROPBOX_APP_KEY, DROPBOX_APP_SECRET and DROPBOX_TOKEN_KEY in the server settings and register the redirect URI in the Dropbox app.'],
+  'dbx.statusError': ['تعذّر جلب حالة Dropbox من الخادم — لم يصل رد سليم. أعد فتح الصفحة، وإذا بقيت الرسالة صوّرها.', 'Could not fetch Dropbox status from the server — no valid reply arrived. Reopen the page; if it stays, screenshot it.'],
   'dbx.account': ['الحساب المرتبط: {who}', 'Linked account: {who}'],
   'dbx.open': ['تصفح ملفات Dropbox', 'Browse Dropbox files'], 'dbx.up': ['المجلد الأعلى', 'Up a folder'],
   'dbx.search': ['بحث', 'Search'], 'dbx.searchPh': ['ابحث في ملفاتك…', 'Search your files…'],
