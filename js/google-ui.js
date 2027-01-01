@@ -7,6 +7,9 @@ export const gStatus = () => get('/google/status', { server: true });
 export const gDisconnect = (app) => post(`/google/${app}/disconnect`, {}, { server: true });
 export const gDriveFiles = async (q = '') =>
   (await get(`/google/drive/files${q ? `?q=${encodeURIComponent(q)}` : ''}`, { server: true })).entries || [];
+// Upload one file (base64 bytes) to the linked Drive; the server holds the token.
+export const gDriveUpload = (name, mime, data) =>
+  post('/google/drive/upload', { name, mime, data }, { server: true });
 export const gYoutubeChannel = async () =>
   (await get('/google/youtube/channel', { server: true })).channel || null;
 

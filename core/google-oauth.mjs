@@ -271,11 +271,12 @@ export function createGoogleService({ clientId = '', clientSecret = '', tokenKey
       }
       if (!configured) fail(503, 'GOOGLE_NOT_CONFIGURED', 'Google is not configured on the server');
 
-      const appMatch = /^\/(drive|youtube)\/(disconnect|files|channel)$/.exec(path);
+      const appMatch = /^\/(drive|youtube)\/(disconnect|files|channel|upload)$/.exec(path);
       if (appMatch) {
         const [, app, action] = appMatch;
         if (action === 'disconnect' && method !== 'POST') fail(404, 'NOT_FOUND', 'No such Google route');
         if (action === 'files' && (app !== 'drive' || method !== 'GET')) fail(404, 'NOT_FOUND', 'No such Google route');
+        if (action === 'upload' && (app !== 'drive' || method !== 'POST')) fail(404, 'NOT_FOUND', 'No such Google route');
         if (action === 'channel' && (app !== 'youtube' || method !== 'GET')) fail(404, 'NOT_FOUND', 'No such Google route');
         const conn = await decryptConn(cookieOf(headers, APPS[app].cookie));
         if (!conn) fail(401, 'GOOGLE_NOT_CONNECTED', 'Google is not linked in this browser');
@@ -302,6 +303,33 @@ export function createGoogleService({ clientId = '', clientSecret = '', tokenKey
           }));
           if (conn._rotated) rotated.push([app, conn]);
           return respond((hdrs) => ({ status: 200, json: { entries }, headers: hdrs }));
+        }
+        if (action === 'upload') {
+          const body = (req && typeof req.body === 'object' && req.body) || {};
+          const name = String(body.name || 'file').slice(0, 200);
+          const mime = String(body.mime || 'application/octet-stream').slice(0, 100);
+          const dataB64 = String(body.data || '');
+          if (!dataB64 || dataB64.length > 14_000_000) fail(413, 'TOO_LARGE', 'The file is empty or larger than the upload limit');
+          await fresh(conn);
+          const boundary = `majlis${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+          const payload = Buffer.concat([
+            Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, mimeType: mime })}\r\n--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`),
+            Buffer.from(dataB64, 'base64'),
+            Buffer.from(`\r\n--${boundary}--`),
+          ]);
+          const send = () => fetchImpl(`${DRIVE_API}/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${conn.accessToken}`, 'content-type': `multipart/related; boundary=${boundary}` },
+            body: payload,
+          }).catch(() => fail(502, 'GOOGLE_FAILED', 'Could not reach Google'));
+          let res = await send();
+          if (res.status === 401) { try { await refresh(conn); res = await send(); } catch { /* fall through to error mapping */ } }
+          const text = await res.text().catch(() => '');
+          let json = null;
+          try { json = JSON.parse(text); } catch { fail(502, 'GOOGLE_FAILED', 'Google sent an unreadable reply'); }
+          if (res.status < 200 || res.status >= 300) throw mapGoogleError(res.status, json);
+          if (conn._rotated) rotated.push([app, conn]);
+          return respond((hdrs) => ({ status: 200, json: { ok: true, id: json.id || '', name: json.name || name, link: json.webViewLink || '' }, headers: hdrs }));
         }
         // youtube channel
         const ch = await googleApi(conn, `${DRIVE_API}/youtube/v3/channels?part=snippet,statistics&mine=true`);

@@ -208,3 +208,11 @@
 - `core/prompts.js`: "four members" wording removed (AR+EN) — council is now six.
 - Characters: new palettes (emerald reviewer / red challenger), brain profiles (reviewer restrained, challenger dampens joy/pride), distinct icons (code brackets / lightbulb), seat colors `.s-reviewer`/`.s-challenger`.
 - Verified: real-SQLite seed test 16/16, UI/icons/palettes 9/9 (engineer icon untouched), JS syntax all OK, CSS 1023/1023. Call picker still caps at 4 voices per call (new members selectable).
+
+## v46 — Files workspace: create / preview / edit / versions (#/files)
+- New `js/files-store.js`: persistent on-device store (IndexedDB + localStorage fallback). Source files (text + builder-source Markdown/CSV/slides conventions) and imported blobs (base64), folders, search, 10MB import cap (oversized reported, never silently dropped), newest 20 versions kept. `parseFileBlocks` mirrors the chat ```file:name fence convention.
+- New `js/file-preview.js`: sandboxed HTML pages via the existing /preview.html relay (allow-scripts only, no same-origin/storage access), Markdown/doc/PDF-source via existing rich(), CSV/XLSX-source tables (csvRows), PPTX slide decks with prev/next, zoomable images, code with safe highlighting, PDF blob iframe, uploaded Office blobs previewed via existing readAnyFile extraction.
+- New `js/views/files.js` (#/files, sidebar nav): file list (search, folders, rename/move/delete with confirm), open-file tabs, Preview/Edit/Split modes, HTML phone/desktop/fullscreen/reload, AI-create panel (asks the council chat, saves returned ```file blocks), AI-edit bar (full-file revision saved as a new version), version history with restore, import from device, download (real docx/xlsx/pptx/pdf/zip via existing buildFile), copy, share, save to Google Drive.
+- Server: POST /api/google/drive/upload in core/google-oauth.mjs (multipart Drive upload with the linked token, 401 refresh+retry, 14MB base64 cap) — activates when Google env vars are set; client helper gDriveUpload.
+- Chat/Work cards gained "Save to workspace" (ui.js fileCard + work-files.js workFileCard).
+- Verified: store 20/20, view+previews (jsdom) 22/22, Google upload (mocked Google) 14/14, i18n keys complete, JS syntax all OK, CSS 1111/1111.
