@@ -175,6 +175,17 @@ export default async function handler(req, res) {
     else if (!pathname.startsWith('/api/')) pathname = `/api${pathname.startsWith('/') ? pathname : `/${pathname}`}`;
     const query = Object.fromEntries(url.searchParams);
     if (segUsed) delete query[segKey];
+    // Public presence-only health probe (no header needed, no secrets, no
+    // account data): lets the owner verify at a glance whether the OAuth
+    // env vars actually reached this deployment's runtime.
+    if (pathname === '/api/health' && (req.method || 'GET').toUpperCase() === 'GET') {
+      res.setHeader('cache-control', 'no-store');
+      return res.status(200).json({
+        ok: true,
+        dropbox: Boolean(process.env.DROPBOX_APP_KEY?.trim() && process.env.DROPBOX_APP_SECRET?.trim()),
+        google: Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()),
+      });
+    }
     if (pathname === '/api/ai') return await handleAi(req, res, url);
     if (pathname.startsWith('/api/google/')) {
       const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
